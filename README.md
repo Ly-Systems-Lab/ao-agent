@@ -80,30 +80,24 @@
 ## 看看实际效果
 
 <p align="center">
-  <img src="assets/showcase/cli.png" alt="终端 CLI 实际对话截图" width="100%">
+  <img src="assets/showcase/b01-web-cli.jpg" alt="Web 控制台（1M 上下文、看图识图与“啊噢”提示）与终端 CLI 实际对话截图" width="82%">
 </p>
-<p align="center"><sub>终端 CLI：陪聊、长期记忆注入、设备话题下保持克制（未明确请求动作时不乱调工具，必要时重试并如实纠偏）</sub></p>
+<p align="center"><sub>Web 控制台：云端 1M 上下文模型 · 看图识图 · 模型断连时的一句「啊噢！…」 · 终端 CLI：本地模型、长期记忆与设备控制护栏</sub></p>
 
 <p align="center">
-  <img src="assets/showcase/wecom-status.jpg" alt="企业微信：平衡小车状态与模糊设备反问" width="30%">
-  &nbsp;
-  <img src="assets/showcase/wecom-control.jpg" alt="企业微信：P4 播放/关闭与平衡小车遥控" width="30%">
-  &nbsp;
-  <img src="assets/showcase/wecom-chat.jpg" alt="企业微信：日常聊天与泰勒公式解释" width="30%">
+  <img src="assets/showcase/b02-mobile-web.jpg" alt="手机端 Web 控制台：对话 / 状态 / 配置三页" width="100%">
 </p>
-<p align="center"><sub>企业微信入口：模糊的「小车」会先反问确认 · P4 播放/关闭与平衡小车遥控 · 日常陪聊与知识解释</sub></p>
+<p align="center"><sub>手机端 Web 控制台：对话 / 状态 / 配置 —— 云端模型 1M 上下文、自定义人格、长期记忆与工具一览</sub></p>
 
 <p align="center">
-  <img src="assets/showcase/wecom-rag.jpg" alt="企业微信：比特通过 RAGBox 外置记忆库精准回答 C3 小电视长跑压测数据" width="30%">
-  &nbsp;
-  <img src="assets/showcase/ragbox-console.png" alt="RAGBox Web 控制台：同一 trace 的透明检索记录" width="68%">
+  <img src="assets/showcase/b03-ragbox.jpg" alt="本地模型经 RAGBox 外置记忆检索作答：RAGBox 透明检索记录与手机端回答" width="100%">
 </p>
-<p align="center"><sub>外置记忆（RAGBox）：比特（本地模型）经只读检索精准答出长跑压测数据 · RAGBox Web 控制台按同一 <code>trace_id</code> 展示分块、挑选/重排与语料原文——检索过程透明可核，并支持随时急停</sub></p>
+<p align="center"><sub>外置记忆（RAGBox）：左为同一 <code>trace_id</code> 的透明检索记录（分块、挑选 / 重排、语料原文，可急停）；右为手机端比特结合语料原文给出的带日志引用回答</sub></p>
 
 <p align="center">
-  <img src="assets/showcase/wecom-pc.png" alt="企业微信 PC 端：比特调整上下文窗口并展示可点击的联网搜索结果" width="92%">
+  <img src="assets/showcase/b04-mobile-entries.jpg" alt="移动端三个入口：飞书（人格与记忆）/ Web（公式渲染）/ 企业微信（设备控制）" width="100%">
 </p>
-<p align="center"><sub>企业微信 PC 端：<code>/model ctx 131072</code> 调大上下文窗口（上下文占比分母同步变为 131.1k）· 联网搜索给出可点击的来源链接 · 入口不限于手机——任何能安装类似聊天客户端的系统都可以成为 AO 控制面的入口之一</sub></p>
+<p align="center"><sub>移动端三个入口：飞书（人格与长期记忆）· Web 控制台（KaTeX 数学公式渲染）· 企业微信（设备控制：模糊「小车」先反问，确认后执行前进 / 转圈）</sub></p>
 
 ---
 
@@ -425,7 +419,7 @@ v2 新增的测试覆盖：上下文预算与滚动摘要、上下文回显开�
 | [`ENV_SKELETON.txt`](ENV_SKELETON.txt) | AO Agent `.env` 精简模板 |
 | [`.env.example`](.env.example) | 完整配置模板（含多平台与进阶选项） |
 | [`tools/test_*.py`](tools/) | 离线测试套件 |
-| [`assets/showcase/`](assets/showcase/) | README 展示图（终端 CLI / 企业微信实录 / 外置记忆实录） |
+| [`assets/showcase/`](assets/showcase/) | README 展示合集（Web + CLI / 手机 Web / RAGBox / 移动端多入口） |
 | `app/platforms/` `interop/` `platforms/` | 多平台适配（源自 Agent-Ops-Nexus v2.2.0 快照） |
 | `logs/` `data/` `.env` | 运行产物与凭证，**不入库** |
 
