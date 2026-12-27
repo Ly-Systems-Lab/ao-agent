@@ -7,23 +7,26 @@
   2. 档案文件是单真源：首次落盘 / 重新载入 / 坏条目跳过 / 明文 key 不落盘
   3. 原生 `/model`：列表 / 编号 / 档案名 / 模型名 / reset / 探测失败不改 / 同档案不探测
   4. 控制面 `/model` 只做转发（CoreMixin._model_command → 管理器 command）
+  5. `list_models`：OpenAI `/models` / Ollama `/api/tags` 解析、排序去重与错误提示
 
 用法： python -X utf8 tools/test_agent_models.py
 """
 
+import http.server
 import json
 import os
 import shutil
 import sys
 import tempfile
+import threading
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "app"))
 
 from core.agent_models import (  # noqa: E402
     AgentModelManager, DEFAULT_CLOUD_API_KEY_ENV, DEFAULT_CLOUD_LABEL,
-    DEFAULT_LOCAL_LABEL, ModelProfile, default_profile_id, probe_profile,
-    profiles_from_env)
+    DEFAULT_LOCAL_LABEL, ModelProfile, default_profile_id, list_models,
+    probe_profile, profiles_from_env)
 from core.bridge_core import CoreMixin  # noqa: E402
 from core.agent_runner import EdgeAgentRunner  # noqa: E402
 
@@ -281,12 +284,93 @@ def test_probe_missing_config():
             os.environ["CC_TEST_MISSING_KEY_XYZ"] = old
 
 
+def test_list_models():
+    print("\n== list_models：模型列表探测（本地假服务，不联网） ==")
+    seen_auth = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            return
+
+        def do_GET(self):
+            seen_auth.append((self.path, self.headers.get("Authorization", "")))
+            routes = {
+                "/ok/models": (200, json.dumps({"data": [
+                    {"id": "model-b"}, {"id": "model-a"},
+                    {"id": "model-b"}, {"id": "models/vision"}]})),
+                "/alt/models": (200, json.dumps({"models": [
+                    {"name": "z-model"}, {"model": "a-model"}]})),
+                "/empty/models": (200, json.dumps({"data": []})),
+                "/401/models": (401, json.dumps({"error": {"message": "invalid key"}})),
+                "/404/models": (404, "not found"),
+                "/badjson/models": (200, "not json"),
+                "/errjson/models": (200, json.dumps({"error": {"message": "quota exceeded"}})),
+                "/api/tags": (200, json.dumps({"models": [
+                    {"name": "qwen3:4b"}, {"name": "llama3:latest"}]})),
+            }
+            status, body = routes.get(self.path, (404, "not found"))
+            raw = body.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    root = f"http://127.0.0.1:{port}"
+    try:
+        ok, names, detail = list_models("openai", root + "/ok", "sk-test")
+        check("OpenAI /models 成功：排序 + 去重",
+              ok and names == ["model-a", "model-b", "models/vision"],
+              f"{ok} {names} {detail}")
+        check("请求携带 Bearer Key",
+              ("/ok/models", "Bearer sk-test") in seen_auth, str(seen_auth[:2]))
+        check("详情给出模型数量", "3" in detail, detail)
+
+        ok, names, detail = list_models("openai", root + "/alt", "sk-test")
+        check("兼容 models/name/model 字段变体",
+              ok and names == ["a-model", "z-model"], f"{ok} {names}")
+
+        ok, names, detail = list_models("openai", root + "/empty", "sk-test")
+        check("空列表返回 ok + 空数组", ok and names == [] and "空" in detail,
+              f"{ok} {names} {detail}")
+
+        ok, names, detail = list_models("openai", root + "/401", "sk-test-secret")
+        check("401 给出错误且不泄露 Key",
+              not ok and names == [] and "sk-test-secret" not in detail, detail)
+        ok, names, detail = list_models("openai", root + "/404", "sk-test")
+        check("404 提示手动填写模型名称",
+              not ok and "未提供模型列表接口" in detail and "手动" in detail, detail)
+        ok, names, detail = list_models("openai", root + "/badjson", "sk-test")
+        check("非 JSON 给出无法解析提示", not ok and "无法解析" in detail, detail)
+        ok, names, detail = list_models("openai", root + "/errjson", "sk-test")
+        check("HTTP 200 带 error 字段仍判失败",
+              not ok and "quota" in detail, detail)
+
+        ok, names, detail = list_models("ollama", root, "")
+        check("Ollama /api/tags 列出模型并排序",
+              ok and names == ["llama3:latest", "qwen3:4b"], f"{ok} {names}")
+
+        ok, names, detail = list_models("openai", root + "/ok", "")
+        check("缺 API Key 直接拦截", not ok and "API Key" in detail, detail)
+        ok, names, detail = list_models("openai", "", "sk-test")
+        check("缺 API 地址直接拦截", not ok and "API 地址" in detail, detail)
+        ok, names, detail = list_models("unknown", root, "sk-test")
+        check("未知来源直接拦截", not ok and "未知" in detail, detail)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 def main():
     test_env_seed()
     test_manager_seed_and_load()
     test_command()
     test_ctx_command()
     test_probe_missing_config()
+    test_list_models()
     print()
     if FAIL:
         print("❌ 失败 %d 项：" % len(FAIL))

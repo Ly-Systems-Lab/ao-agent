@@ -104,6 +104,7 @@
       p.classList.toggle("active", p.id === "panel-" + name);
     });
     if (name === "status") loadStatus();
+    if (name === "chat") reclampWideMath();
     // 不自动 focus 输入框：手机 WebView 里 focus 会立刻弹出输入法，影响体验。
   }
 
@@ -141,6 +142,7 @@
       var css = document.createElement("link");
       css.rel = "stylesheet";
       css.href = "/vendor/katex/katex.min.css";
+      css.onload = function () { scheduleWideMathRecheck(); };
       document.head.appendChild(css);
       var script = document.createElement("script");
       script.src = "/vendor/katex/katex.min.js";
@@ -169,6 +171,29 @@
     });
   }
 
+  function containWideMath(node) {
+    if (!node || !node.querySelectorAll) return;
+    var avail = node.clientWidth;
+    if (!avail) return;
+    $all(".katex", node).forEach(function (k) {
+      if (k.closest && k.closest(".katex-display")) return;
+      k.classList.remove("math-wide");
+      if (k.getBoundingClientRect().width > avail + 1) {
+        k.classList.add("math-wide");
+      }
+    });
+  }
+
+  function reclampWideMath() {
+    $all(".msg .text.md").forEach(containWideMath);
+  }
+
+  var wideMathTimer = null;
+  function scheduleWideMathRecheck() {
+    clearTimeout(wideMathTimer);
+    wideMathTimer = setTimeout(reclampWideMath, 120);
+  }
+
   function renderMarkdownInto(node, text) {
     var raw = text == null ? "" : String(text);
     var renderer = getMdRenderer();
@@ -183,6 +208,7 @@
       var res = renderer.render(raw);
       node.innerHTML = res.html;
       node.classList.add("md");
+      containWideMath(node);
       if (res.mathPending) ensureKatex().catch(function () {});
     } catch (e) {
       node.classList.remove("md");
@@ -749,7 +775,9 @@
   var PRESETS = [
     { name: "智谱 GLM-4-Flash", base: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash" },
     { name: "DeepSeek", base: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-    { name: "通义百炼", base: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" }
+    { name: "通义百炼", base: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
+    { name: "FreeModel（第三方中转）", base: "https://api.freemodel.dev/v1", model: "", relay: true },
+    { name: "FaroAPI（第三方中转）", base: "https://faroapi.com/v1", model: "", relay: true }
   ];
 
   function fieldInputId(key) { return "cfg-" + key; }
@@ -760,6 +788,8 @@
     var wrap = el("div", { class: "field" });
     var label = el("label", { for: id, text: field.label || key });
     wrap.appendChild(label);
+    var modelInput = null;
+    var modelFetchBtn = null;
 
     if (field.type === "bool") {
       var checked = String(field.value) === "1" || field.value === true;
@@ -789,7 +819,19 @@
       });
       if (field.type === "number") input.min = "0";
       input.value = field.type === "secret" ? "" : (field.value === undefined ? "" : field.value);
-      wrap.appendChild(input);
+      if (key === "CC_CLOUD_MODEL") {
+        var modelRow = el("div", { class: "input-with-action" });
+        modelRow.appendChild(input);
+        modelFetchBtn = el("button", {
+          class: "btn small", id: "btn-fetch-models",
+          type: "button", text: "获取模型列表"
+        });
+        modelRow.appendChild(modelFetchBtn);
+        wrap.appendChild(modelRow);
+        modelInput = input;
+      } else {
+        wrap.appendChild(input);
+      }
       if (field.type === "secret") {
         var badge = el("span", {
           class: "badge " + (field.is_set ? "ok" : "warn"),
@@ -799,7 +841,93 @@
       }
     }
     if (field.help) wrap.appendChild(el("p", { class: "field-help", text: field.help }));
+    if (modelInput) setupModelPicker(wrap, modelInput, modelFetchBtn);
     return wrap;
+  }
+
+  function setupModelPicker(wrap, input, btn) {
+    var status = el("p", {
+      id: "model-picker-status", class: "model-status", role: "status"
+    });
+    var picker = el("div", { id: "model-picker", class: "model-picker", hidden: true });
+    var filter = el("input", {
+      id: "model-picker-filter", type: "search",
+      placeholder: "搜索模型名称…", autocomplete: "off"
+    });
+    var count = el("span", { class: "model-picker-count" });
+    var head = el("div", { class: "model-picker-head" });
+    head.appendChild(filter);
+    head.appendChild(count);
+    var list = el("div", { class: "model-picker-list", role: "listbox" });
+    picker.appendChild(head);
+    picker.appendChild(list);
+    wrap.appendChild(status);
+    wrap.appendChild(picker);
+
+    var models = [];
+    function setStatus(text, cls) {
+      status.textContent = text || "";
+      status.className = "model-status" + (cls ? " " + cls : "");
+    }
+    function renderList(filterText) {
+      var q = String(filterText || "").trim().toLowerCase();
+      list.innerHTML = "";
+      var shown = 0;
+      models.forEach(function (m) {
+        if (q && m.toLowerCase().indexOf(q) < 0) return;
+        shown += 1;
+        var item = el("button", {
+          class: "model-item" + (input.value.trim() === m ? " active" : ""),
+          type: "button", text: m
+        });
+        item.addEventListener("click", function () {
+          input.value = m;
+          picker.hidden = true;
+          setStatus("已选择模型：" + m, "ok");
+          toast("已选择模型：" + m);
+        });
+        list.appendChild(item);
+      });
+      if (!shown) {
+        list.appendChild(el("div", {
+          class: "model-picker-empty", text: "没有匹配的模型"
+        }));
+      }
+    }
+    filter.addEventListener("input", function () { renderList(filter.value); });
+    filter.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") e.preventDefault();
+    });
+    btn.addEventListener("click", function () {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = "获取中…";
+      picker.hidden = true;
+      setStatus("正在查询模型列表…", "");
+      api("/api/config/models", { values: collectConfigValues() }).then(function (data) {
+        if (!data || !data.ok) {
+          setStatus("获取失败：" + ((data && data.detail) || "未知错误"), "err");
+          return;
+        }
+        models = Array.isArray(data.models)
+          ? data.models.filter(function (m) { return typeof m === "string" && m.trim(); })
+          : [];
+        if (!models.length) {
+          setStatus("接口返回空列表，请手动填写模型名称", "warn");
+          return;
+        }
+        count.textContent = "共 " + models.length + " 个";
+        filter.value = "";
+        setStatus(data.detail || ("共 " + models.length + " 个模型"), "ok");
+        renderList("");
+        picker.hidden = false;
+      }).catch(function (err) {
+        setStatus("获取失败：" + errList(err), "err");
+      }).then(function () {
+        btn.disabled = false;
+        btn.textContent = "获取模型列表";
+      });
+    });
   }
 
   function renderConfig(data) {
@@ -826,13 +954,29 @@
             var model = document.getElementById(fieldInputId("CC_CLOUD_MODEL"));
             var harness = document.getElementById(fieldInputId("CC_HARNESS"));
             if (base) base.value = p.base;
-            if (model) model.value = p.model;
+            if (model) model.value = p.model || "";
             if (harness) harness.value = "openai";
-            toast("已填入 " + p.name + " 的地址和模型；请再填写你的 API Key");
+            var picker = document.getElementById("model-picker");
+            if (picker) picker.hidden = true;
+            var mstatus = document.getElementById("model-picker-status");
+            if (mstatus) { mstatus.textContent = ""; mstatus.className = "model-status"; }
+            if (p.relay) {
+              if (mstatus) {
+                mstatus.textContent = "已填入中转 API 地址，模型名称留空；请填写 API Key 后点「获取模型列表」选择，或手动输入模型名称。";
+                mstatus.className = "model-status warn";
+              }
+              toast("已填入 " + p.name + " 的 API 地址；请填写 API Key 后可点「获取模型列表」选择模型，列表不一定齐全，也可手动输入");
+            } else {
+              toast("已填入 " + p.name + " 的地址和模型；请再填写你的 API Key");
+            }
           });
           presetRow.appendChild(btn);
         });
         body.appendChild(presetRow);
+        body.appendChild(el("p", {
+          class: "preset-note",
+          text: "标注「第三方中转」的模板为非官方第三方服务，我们不提供任何担保；其可用性、模型列表/质量、计费与隐私合规均以服务商为准。API Key 与对话内容会经第三方服务器转发，请谨慎评估并勿发送敏感信息。"
+        }));
       }
       (sec.fields || []).forEach(function (f) {
         body.appendChild(renderField(f));
@@ -1246,6 +1390,7 @@
     initUpdateCheck();
     loadConfig();
     loadStatus();
+    window.addEventListener("resize", scheduleWideMathRecheck);
     loadSessionList().then(function () {
       return loadSessionDetail(state.currentSessionId);
     }).catch(function () {});

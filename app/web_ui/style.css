@@ -83,6 +83,7 @@ code {
 }
 
 .update-banner {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -104,6 +105,7 @@ code {
 .update-banner[hidden] { display: none; }
 
 .shell {
+  width: 100%;
   max-width: 900px;
   margin: 0 auto;
   padding: 16px 14px 32px;
@@ -157,6 +159,7 @@ code {
 }
 .session-picker .caret { font-size: 11px; flex: 0 0 auto; }
 .messages {
+  min-width: 0;
   display: flex; flex-direction: column; gap: 12px;
   min-height: 46vh;
   max-height: calc(100vh - 280px);
@@ -179,6 +182,7 @@ code {
 .chip:hover { background: #e0edff; }
 
 .msg {
+  min-width: 0;
   max-width: min(86%, 680px);
   padding: 10px 13px;
   border-radius: 14px;
@@ -332,6 +336,17 @@ code {
 /* KaTeX 的 MathML 隐藏层是 position:absolute；.katex 必须作为它的定位祖先，
    否则它以初始包含块为基准、逃出 .messages 的 overflow 裁剪，在长对话后把页面撑出底部空白。 */
 .msg .text.md .katex { font-size: 1.06em; position: relative; }
+/* 超宽的行内公式（长串不可换行的公式）在窄屏上会溢出气泡；
+   app.js 量到溢出后加 .math-wide，让公式自己横向滚动而不是撑开整页。 */
+.msg .text.md .katex.math-wide {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  vertical-align: middle;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
 .msg .text.md .math-fallback {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap;
@@ -563,6 +578,64 @@ body[data-tab="chat"] .ai-disclaimer {
   box-shadow: 0 0 0 3px rgba(37, 99, 235, .12);
 }
 .field .field-help { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
+.field .input-with-action { display: flex; align-items: center; gap: 8px; }
+.field .input-with-action input[type="text"] { flex: 1 1 auto; min-width: 0; width: auto; }
+.field .input-with-action .btn { flex: 0 0 auto; }
+.model-status { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.model-status.ok { color: var(--ok); }
+.model-status.err { color: var(--danger); }
+.model-status.warn { color: var(--warn); }
+.model-picker {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.model-picker-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.model-picker-head input[type="search"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 9px;
+  background: var(--surface);
+  outline: none;
+  font-size: 13px;
+}
+.model-picker-head input[type="search"]:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, .12);
+}
+.model-picker-count { flex: 0 0 auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.model-picker-list {
+  display: flex; flex-direction: column; gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.model-item {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  word-break: break-all;
+  cursor: pointer;
+}
+.model-item:hover { background: var(--surface); border-color: var(--border); }
+.model-item.active {
+  background: var(--accent-soft);
+  border-color: #bfdbfe;
+  color: var(--accent);
+  font-weight: 600;
+}
+.model-picker-empty { padding: 8px 4px; color: var(--muted); font-size: 12.5px; }
 .badge {
   display: inline-block; padding: 2px 8px; border-radius: 999px;
   font-size: 11.5px; font-weight: 500;
@@ -574,6 +647,7 @@ body[data-tab="chat"] .ai-disclaimer {
 .switch-row { display: flex; align-items: center; gap: 8px; }
 .switch-row input { width: 17px; height: 17px; accent-color: var(--accent); }
 .preset-row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.preset-note { margin: 8px 2px 0; font-size: 12px; line-height: 1.55; color: var(--muted); }
 .advanced-title {
   margin: 20px 2px 10px;
   font-size: 13px;

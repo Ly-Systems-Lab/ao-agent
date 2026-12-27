@@ -319,6 +319,109 @@ def probe_profile(profile, env=None, timeout=20):
     return False, f"未知 harness：{profile.harness}"
 
 
+MODEL_LIST_LIMIT = 500
+
+
+def _model_names_from_payload(payload):
+    """从 OpenAI / Ollama 风格响应里尽量稳地提取模型名列表。"""
+    if isinstance(payload, dict):
+        for key in ("data", "models", "result"):
+            if isinstance(payload.get(key), list):
+                payload = payload[key]
+                break
+        else:
+            return []
+    if not isinstance(payload, list):
+        return []
+    names = []
+    seen = set()
+    for item in payload:
+        name = ""
+        if isinstance(item, str):
+            name = item
+        elif isinstance(item, dict):
+            for key in ("id", "name", "model", "model_name"):
+                val = item.get(key)
+                if isinstance(val, str) and val.strip():
+                    name = val
+                    break
+        name = name.strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        names.append(name)
+    names.sort(key=lambda s: s.lower())
+    return names
+
+
+def list_models(harness, base_url, api_key="", timeout=10):
+    """查询服务端可用模型列表（只读，不消耗推理 token）。
+
+    返回 `(ok, models, detail)`；失败时 `models=[]`，`detail` 是可以直接给用户看的说明。
+    兼容 OpenAI 标准 `/models`（以及常见 `data/models/result` 变体）与 Ollama `/api/tags`。
+    """
+    h = (harness or "").strip().lower()
+    base = (base_url or "").strip().rstrip("/")
+    key = (api_key or "").strip()
+
+    if h == "ollama":
+        base = base or "http://127.0.0.1:11434"
+        try:
+            status, raw = _http_request("GET", base + "/api/tags", timeout=timeout)
+        except Exception as e:                     # noqa: BLE001
+            return False, [], f"连不上本地 Ollama（{base}）：{type(e).__name__}: {e}"
+        if status != 200:
+            body = raw[:200].decode("utf-8", "replace").strip()
+            return False, [], f"Ollama /api/tags 返回 HTTP {status} {body}".strip()
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except Exception as e:                     # noqa: BLE001
+            return False, [], f"Ollama /api/tags 返回无法解析：{e}"
+        names = _model_names_from_payload(data)
+        if not names:
+            return True, [], "Ollama 未安装模型"
+        total = len(names)
+        if total > MODEL_LIST_LIMIT:
+            return True, names[:MODEL_LIST_LIMIT], f"共 {total} 个模型（仅列出前 {MODEL_LIST_LIMIT} 个）"
+        return True, names, f"共 {total} 个模型"
+
+    if h != "openai":
+        return False, [], f"未知 harness：{harness}"
+    if not base:
+        return False, [], "未配置 API 地址"
+    if not key:
+        return False, [], "未配置 API Key"
+
+    headers = {"Accept": "application/json", "Authorization": "Bearer " + key}
+    try:
+        status, raw = _http_request(
+            "GET", base + "/models", headers=headers, timeout=timeout)
+    except Exception as e:                         # noqa: BLE001
+        return False, [], _redact(
+            f"连不上云端接口（{base}）：{type(e).__name__}: {e}", key)
+    text = raw[:500].decode("utf-8", "replace")
+    if status in (404, 405, 501):
+        return False, [], (
+            f"该服务未提供模型列表接口（HTTP {status}），请手动填写模型名称")
+    if status != 200:
+        from core.harness_openai import describe_http_error
+        return False, [], _redact(
+            describe_http_error(status, text, "云端 AI"), key)
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except Exception as e:                         # noqa: BLE001
+        return False, [], f"模型列表返回无法解析：{e}"
+    if isinstance(data, dict) and data.get("error"):
+        return False, [], _redact(f"模型列表返回错误：{data.get('error')}", key)
+    names = _model_names_from_payload(data)
+    if not names:
+        return True, [], "接口返回空列表"
+    total = len(names)
+    if total > MODEL_LIST_LIMIT:
+        return True, names[:MODEL_LIST_LIMIT], f"共 {total} 个模型（仅列出前 {MODEL_LIST_LIMIT} 个）"
+    return True, names, f"共 {total} 个模型"
+
+
 # ---------------- 档案管理器 ----------------
 
 class AgentModelManager:

@@ -42,7 +42,7 @@ import webbrowser
 
 from common import ROOT, read_version
 from core import context_footer
-from core.agent_models import ModelProfile, probe_profile
+from core.agent_models import ModelProfile, list_models, probe_profile
 from core.agent_vision import (
     VISION_MAX_BYTES, build_image_prompt, detect_image_mime,
 )
@@ -53,7 +53,7 @@ from web_bridge import (
 )
 from web_config import (
     ConfigError, config_view as _config_view, load_env_file, make_getters,
-    save_config as _save_config_file, _atomic_write_bytes,
+    read_effective, save_config as _save_config_file, _atomic_write_bytes,
     sync_model_store, sync_vision_store, validate_and_prepare,
 )
 from web_sessions import MAX_SESSIONS, WebSessionStore, new_session_id
@@ -79,6 +79,10 @@ STATIC_FILES = {
         "assets/tutorial/zhipu-apikey.jpg", "image/jpeg"),
     "/assets/tutorial/bocha-apikey.jpg": (
         "assets/tutorial/bocha-apikey.jpg", "image/jpeg"),
+    "/assets/tutorial/freemodel-apikey.jpg": (
+        "assets/tutorial/freemodel-apikey.jpg", "image/jpeg"),
+    "/assets/tutorial/faroapi-token.jpg": (
+        "assets/tutorial/faroapi-token.jpg", "image/jpeg"),
     "/markdown.js": ("markdown.js", "application/javascript; charset=utf-8"),
     "/vendor/markdown-it.min.js": (
         "vendor/markdown-it.min.js",
@@ -202,7 +206,7 @@ class WebRuntime:
 
     def __init__(self, root=None, env_path=None, environ=None,
                  sync_common_env=None, edge_factory=None, probe_fn=None,
-                 bridge_factory=None, bridge_mutex_fn=None,
+                 model_list_fn=None, bridge_factory=None, bridge_mutex_fn=None,
                  auto_start_bridge=None, bridge_environ=None,
                  session_store=None):
         self.root = os.path.abspath(root or ROOT)
@@ -216,6 +220,7 @@ class WebRuntime:
         self._log = logging.getLogger("web")
         self._edge_factory = edge_factory
         self._probe_fn = probe_fn or probe_profile
+        self._model_list_fn = model_list_fn or list_models
         self._notices = []
         self._notice_lock = threading.Lock()
         self._state_lock = threading.RLock()
@@ -570,6 +575,53 @@ class WebRuntime:
             return {"ok": bool(ok), "detail": str(detail or "")}
         except Exception as e:                     # noqa: BLE001
             return {"ok": False, "detail": f"探测出错：{type(e).__name__}: {e}"}
+
+    def list_llm_models(self, values):
+        """按当前表单里的 API 地址 / Key 查询可用模型列表（只读，不写配置）。"""
+        values = values if isinstance(values, dict) else {}
+        current = load_env_file(self.env_path)
+        eff = read_effective(self.root, current)
+
+        def pick(key, default=""):
+            if key in values:
+                val = values.get(key)
+                return "" if val is None else str(val).strip()
+            val = eff.get(key)
+            if val is None or val == "":
+                return str(default or "").strip()
+            return str(val).strip()
+
+        harness = (pick("CC_HARNESS", "openai") or "openai").lower()
+        if harness not in ("openai", "ollama"):
+            raise ConfigError(["模型来源只能是 openai 或 ollama"])
+        base = pick("CC_CLOUD_BASE_URL")
+        if harness == "openai" and not base:
+            raise ConfigError(["请先填写主力大模型的 API 地址"])
+        if base:
+            u = urllib.parse.urlsplit(base)
+            if u.scheme not in ("http", "https") or not u.netloc:
+                raise ConfigError([
+                    "主力大模型的 API 地址必须是 http:// 或 https:// 开头"])
+        key_env = pick("CC_CLOUD_API_KEY_ENV") or "CC_CLOUD_API_KEY"
+        typed_key = ""
+        if "CC_CLOUD_API_KEY" in values:
+            val = values.get("CC_CLOUD_API_KEY")
+            typed_key = "" if val is None else str(val).strip()
+        key = typed_key or str(current.get(key_env) or "").strip()
+        if not key:
+            key = str(current.get("CC_CLOUD_API_KEY") or "").strip()
+        if not key:
+            key = str(eff.get(key_env) or "").strip()
+        if harness == "openai" and not key:
+            raise ConfigError(["请先填写主力大模型的 API Key"])
+        try:
+            ok, models, detail = self._model_list_fn(
+                harness, base, key, timeout=10)
+            return {"ok": bool(ok), "models": list(models or []),
+                    "detail": str(detail or "")}
+        except Exception as e:                     # noqa: BLE001
+            return {"ok": False, "models": [],
+                    "detail": f"获取模型列表出错：{type(e).__name__}: {e}"}
 
     # ---------------- 平台桥 ----------------
 
@@ -1242,6 +1294,22 @@ def _make_handler():
                     self._send_json(500, {
                         "ok": False,
                         "error": f"保存配置失败：{type(e).__name__}: {e}"})
+                return
+            if path == "/api/config/models":
+                values = data.get("values")
+                if not isinstance(values, dict):
+                    self._send_json(400, {"ok": False,
+                                          "error": "缺少 values 对象"})
+                    return
+                try:
+                    self._send_json(200, rt.list_llm_models(values))
+                except ConfigError as e:
+                    self._send_json(400, {"ok": False, "errors": e.errors})
+                except Exception as e:             # noqa: BLE001
+                    logging.getLogger("web").exception("[web] 获取模型列表失败")
+                    msg = f"获取模型列表失败：{type(e).__name__}: {e}"
+                    self._send_json(500, {"ok": False, "error": msg,
+                                          "detail": msg})
                 return
             if path == "/api/config/test":
                 values = data.get("values")

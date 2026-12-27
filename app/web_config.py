@@ -30,7 +30,7 @@ SCHEMA = [
     {
         "id": "llm",
         "title": "主力大模型",
-        "desc": "比特默认使用的大模型：云端 OpenAI 兼容接口或本地 Ollama；API Key 只保存在本机 .env，不会回传浏览器。首次配置可点上方「配置教程」查看智谱 / 博查示例。",
+        "desc": "比特默认使用的大模型：云端 OpenAI 兼容接口或本地 Ollama；API Key 只保存在本机 .env，不会回传浏览器。首次配置可点上方「配置教程」查看智谱 / 博查 / 第三方中转示例。免费或轻量模型适合日常聊天与体验；复杂数学、代码或长推理建议选用更强的高端模型（以服务商支持与额度为准）。",
         "collapsed": False,
         "fields": [
             {
@@ -48,7 +48,7 @@ SCHEMA = [
             {
                 "key": "CC_CLOUD_MODEL", "label": "模型名称", "type": "text",
                 "placeholder": "例如 glm-4-flash / deepseek-chat",
-                "help": "所选模型需要支持工具调用（function calling）。",
+                "help": "可点「获取模型列表」自动探测（需先填或已保存 API Key）；列表不一定齐全（具体以服务商模型支持为准，没覆盖的模型可手动输入填写）；所选模型需要支持工具调用（function calling）。",
             },
             {
                 "key": "CC_CLOUD_API_KEY", "label": "API Key", "type": "secret",
@@ -58,7 +58,7 @@ SCHEMA = [
             {
                 "key": "CC_CLOUD_NUM_CTX", "label": "上下文窗口", "type": "number",
                 "default": "32768",
-                "help": "模型支持的上下文 token 数；不确定就用默认值。",
+                "help": "模型支持的上下文 token 数，例如支持 1M 上下文可填 1000000；其他不确定的话用默认值即可。",
             },
             {
                 "key": "CC_CLOUD_NUM_PREDICT", "label": "最大输出 token", "type": "number",

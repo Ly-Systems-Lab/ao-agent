@@ -1,7 +1,7 @@
 {
-  "versionCode": 25,
-  "versionName": "0.2.13",
-  "downloadUrl": "https://github.com/Ly-Systems-Lab/ao-agent/releases/download/mobile-0.2.13/ao-agent-0.2.13.apk",
-  "mirrorUrl": "https://gitee.com/LY115LY/ao-agent/releases/download/mobile-0.2.13/ao-agent-0.2.13.apk",
-  "notes": "配置向导新增配置教程（智谱 / 博查），「云端大模型」改为「主力大模型」；覆盖安装会保留本机数据。"
+  "versionCode": 29,
+  "versionName": "0.2.17",
+  "downloadUrl": "https://github.com/Ly-Systems-Lab/ao-agent/releases/download/mobile-0.2.17/ao-agent-0.2.17.apk",
+  "mirrorUrl": "https://gitee.com/LY115LY/ao-agent/releases/download/mobile-0.2.17/ao-agent-0.2.17.apk",
+  "notes": "配置页新增模型列表自动探测与第三方中转模板（FreeModel / FaroAPI）及教程；修复手机端长回答 Markdown/公式渲染裁切；覆盖安装会保留本机数据。"
 }

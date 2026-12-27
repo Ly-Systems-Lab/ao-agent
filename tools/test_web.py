@@ -267,6 +267,8 @@ def test_config_io():
         check("主力大模型分组名与教程提示",
               by_id["llm"]["title"] == "主力大模型"
               and "配置教程" in by_id["llm"]["desc"]
+              and "第三方中转" in by_id["llm"]["desc"]
+              and "高端模型" in by_id["llm"]["desc"]
               and "博查 Bocha" in by_id["search"]["desc"],
               str((by_id["llm"]["title"], by_id["llm"]["desc"],
                    by_id["search"]["desc"])))
@@ -650,14 +652,20 @@ def test_runtime_config_and_bridge():
             return FakeBridge(ctx)
 
         probes = []
+        list_calls = []
 
         def fake_probe(profile, env=None, timeout=20):
             probes.append((profile, dict(env or {})))
             return True, "探测通过"
 
+        def fake_model_list(harness, base, key, timeout=10):
+            list_calls.append((harness, base, key))
+            return True, ["model-a", "model-b"], "共 2 个模型"
+
         fac = RuntimeFactory()
         rt = make_runtime(tmp, factory=fac, bridge_factory=factory,
                           probe_fn=fake_probe,
+                          model_list_fn=fake_model_list,
                           bridge_mutex_fn=lambda name: True)
         check("未配置企微时桥为 stopped", rt.status()["bridge"]["state"] == "stopped")
         try:
@@ -680,6 +688,31 @@ def test_runtime_config_and_bridge():
             check("探测缺字段被校验拦下", False)
         except ConfigError:
             check("探测缺字段被校验拦下", True)
+
+        res = rt.list_llm_models({
+            "CC_CLOUD_BASE_URL": "https://api.example.com/v1",
+            "CC_CLOUD_MODEL": "",
+            "CC_CLOUD_API_KEY": "",
+        })
+        check("获取模型列表允许模型名为空并使用已保存密钥",
+              res.get("ok") and res.get("models") == ["model-a", "model-b"]
+              and list_calls and list_calls[-1][2] == "sk-secret-12345"
+              and "sk-secret-12345" not in json.dumps(res),
+              str(res))
+        try:
+            rt.list_llm_models({"CC_CLOUD_BASE_URL": "",
+                                "CC_CLOUD_API_KEY": ""})
+            check("获取模型列表缺地址被拦截", False)
+        except ConfigError as e:
+            check("获取模型列表缺地址被拦截",
+                  any("API 地址" in x for x in e.errors), str(e.errors))
+        try:
+            rt.list_llm_models({"CC_CLOUD_BASE_URL": "ftp://bad",
+                                "CC_CLOUD_API_KEY": ""})
+            check("获取模型列表非法地址被拦截", False)
+        except ConfigError as e:
+            check("获取模型列表非法地址被拦截",
+                  any("http://" in x for x in e.errors), str(e.errors))
 
         sid0 = rt.session_id
         saved = rt.save_config({
@@ -1004,12 +1037,18 @@ def test_http():
     try:
         fac = RuntimeFactory()
         probes = []
+        list_calls = []
 
         def fake_probe(profile, env=None, timeout=20):
             probes.append(profile.model)
             return False, "模拟失败：密钥无效"
 
+        def fake_model_list(harness, base, key, timeout=10):
+            list_calls.append((harness, base, key))
+            return True, ["model-x", "model-y"], "共 2 个模型"
+
         rt = make_runtime(tmp, factory=fac, probe_fn=fake_probe,
+                          model_list_fn=fake_model_list,
                           bridge_factory=lambda ctx: (_ for _ in ()).throw(
                               RuntimeError("unexpected start")),
                           bridge_mutex_fn=lambda n: True)
@@ -1026,14 +1065,39 @@ def test_http():
               and "text/html" in hs.get("Content-Type", ""))
         code, raw, hs = _http(port, "GET", "/app.js")
         check("GET /app.js 200", code == 200 and b"sendMessage" in raw)
+        check("模型名称支持获取模型列表并点选回填",
+              b"/api/config/models" in raw
+              and b"setupModelPicker" in raw
+              and "获取模型列表".encode("utf-8") in raw)
+        check("配置页含第三方中转模板（FreeModel / FaroAPI）与不担保提示",
+              "FreeModel（第三方中转）".encode("utf-8") in raw
+              and "FaroAPI（第三方中转）".encode("utf-8") in raw
+              and b"https://api.freemodel.dev/v1" in raw
+              and b"https://faroapi.com/v1" in raw
+              and "不提供任何担保".encode("utf-8") in raw
+              and "列表不一定齐全".encode("utf-8") in raw)
         check("切换标签同步 body data-tab（对话页锁定布局）",
               b"document.body.dataset.tab = name" in raw)
+        check("超宽行内公式自动加 math-wide（避免撑破气泡与整页）",
+              b"containWideMath" in raw
+              and b'k.classList.add("math-wide")' in raw
+              and b"reclampWideMath" in raw)
         code, raw, hs = _http(port, "GET", "/style.css")
         check("GET /style.css 200", code == 200 and b"--accent" in raw)
         check("hidden 不会被气泡样式覆盖（修复常驻转圈）",
               b"[hidden] { display: none !important; }" in raw)
         check("KaTeX 外层设为定位祖先（防止 MathML 隐藏层撑出页面底部空白）",
               b".msg .text.md .katex { font-size: 1.06em; position: relative; }" in raw)
+        check("移动端宽度锁定：.shell 定宽 + 消息/气泡可收缩 + 超宽公式横向滚动",
+              b".shell {\n  width: 100%;\n  max-width: 900px;" in raw
+              and b".messages {\n  min-width: 0;" in raw
+              and b".msg {\n  min-width: 0;" in raw
+              and b".msg .text.md .katex.math-wide {" in raw)
+        check("模型列表选择器样式存在",
+              b".input-with-action" in raw
+              and b".model-picker-list" in raw
+              and b".model-item.active" in raw
+              and b".preset-note" in raw)
         check("对话页 AI 提示为极浅色小字",
               b".ai-disclaimer" in raw and b"#a3adbd" in raw
               and b"font-size: 11px" in raw)
@@ -1068,7 +1132,15 @@ def test_http():
               and "智谱 BigModel" in page
               and "open.bochaai.com" in page
               and "/assets/tutorial/zhipu-apikey.jpg" in page
-              and "/assets/tutorial/bocha-apikey.jpg" in page)
+              and "/assets/tutorial/bocha-apikey.jpg" in page
+              and "freemodel.dev/invite/FRE-fd31a349" in page
+              and "faroapi.com/r/92ymsKET" in page
+              and "/assets/tutorial/freemodel-apikey.jpg" in page
+              and "/assets/tutorial/faroapi-token.jpg" in page
+              and "第三方中转" in page
+              and "不保证其可用性、稳定性" in page
+              and "邀请链接" in page
+              and "/model</code>，不是 <code>/models" in page)
         code, raw, hs = _http(port, "GET", "/markdown.js")
         check("GET /markdown.js 200",
               code == 200 and b"BitMarkdown" in raw
@@ -1101,7 +1173,9 @@ def test_http():
               and raw.startswith(b"\x89PNG\r\n\x1a\n")
               and b"Exif\x00\x00" not in raw and b"ICC_PROFILE" not in raw)
         for tut_path in ("/assets/tutorial/zhipu-apikey.jpg",
-                         "/assets/tutorial/bocha-apikey.jpg"):
+                         "/assets/tutorial/bocha-apikey.jpg",
+                         "/assets/tutorial/freemodel-apikey.jpg",
+                         "/assets/tutorial/faroapi-token.jpg"):
             code, raw, hs = _http(port, "GET", tut_path)
             check("GET %s 200 且是干净 JPEG" % tut_path,
                   code == 200 and hs.get("Content-Type", "") == "image/jpeg"
@@ -1188,6 +1262,26 @@ def test_http():
         check("POST /api/config/test 返回探测结果",
               code == 200 and data.get("ok") is False
               and "模拟失败" in data.get("detail", "") and probes == ["model-test"])
+
+        # 获取模型列表
+        code, raw, _ = _http(port, "POST", "/api/config/models", headers=auth, body={
+            "values": {"CC_CLOUD_BASE_URL": "https://api.example.com/v1",
+                       "CC_CLOUD_MODEL": "",
+                       "CC_CLOUD_API_KEY": ""}})
+        data = json.loads(raw.decode("utf-8"))
+        check("POST /api/config/models 返回列表且不回显密钥",
+              code == 200 and data.get("ok")
+              and data.get("models") == ["model-x", "model-y"]
+              and list_calls and list_calls[-1][1] == "https://api.example.com/v1"
+              and list_calls[-1][2] == "sk-secret-12345"
+              and "sk-secret-12345" not in raw.decode("utf-8", "replace"),
+              f"{code} {data}")
+        code, raw, _ = _http(port, "POST", "/api/config/models", headers=auth, body={
+            "values": {"CC_CLOUD_BASE_URL": "", "CC_CLOUD_API_KEY": ""}})
+        data = json.loads(raw.decode("utf-8"))
+        check("POST /api/config/models 缺地址 400",
+              code == 400 and data.get("errors")
+              and any("API 地址" in x for x in data["errors"]), f"{code} {data}")
 
         # 对话流
         code, raw, hs = _http(port, "POST", "/api/chat", headers=auth,
