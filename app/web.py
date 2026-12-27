@@ -75,6 +75,10 @@ STATIC_FILES = {
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/assets/tx.png": ("assets/tx.png", "image/png"),
+    "/assets/tutorial/zhipu-apikey.jpg": (
+        "assets/tutorial/zhipu-apikey.jpg", "image/jpeg"),
+    "/assets/tutorial/bocha-apikey.jpg": (
+        "assets/tutorial/bocha-apikey.jpg", "image/jpeg"),
     "/markdown.js": ("markdown.js", "application/javascript; charset=utf-8"),
     "/vendor/markdown-it.min.js": (
         "vendor/markdown-it.min.js",
@@ -555,7 +559,7 @@ class WebRuntime:
         key_env = ((merged.get("CC_CLOUD_API_KEY_ENV") or "").strip()
                    or "CC_CLOUD_API_KEY")
         if not base or not model:
-            raise ConfigError(["请先填写云端 API 地址和模型名称再测试"])
+            raise ConfigError(["请先填写主力大模型的 API 地址和模型名称再测试"])
         profile = ModelProfile(
             id="cloud", harness="openai", model=model, base_url=base,
             api_key_env=key_env,

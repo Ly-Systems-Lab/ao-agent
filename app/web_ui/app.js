@@ -894,7 +894,7 @@
   function testLLM() {
     var btn = $("#btn-test-llm");
     if (btn) btn.disabled = true;
-    setConfigResult("正在测试云端大模型连接…", "");
+    setConfigResult("正在测试大模型连接…", "");
     api("/api/config/test", { values: collectConfigValues() }).then(function (data) {
       if (data.ok) setConfigResult("✅ 连接成功：" + (data.detail || "模型可用"), "ok");
       else setConfigResult("⚠️ 连接未通过：" + (data.detail || "未知错误"), "warn");
@@ -910,6 +910,43 @@
     var test = $("#btn-test-llm");
     if (save) save.addEventListener("click", saveConfig);
     if (test) test.addEventListener("click", testLLM);
+  }
+
+  function initTutorial() {
+    var modal = $("#tutorial-modal");
+    var openBtn = $("#btn-open-tutorial");
+    var closeBtn = $("#btn-close-tutorial");
+    if (!modal || !openBtn) return;
+    function openTutorial() {
+      modal.hidden = false;
+      document.body.classList.add("modal-open");
+      var body = $(".tutorial-body", modal);
+      if (body) body.scrollTop = 0;
+      if (closeBtn) closeBtn.focus();
+    }
+    function closeTutorial() {
+      modal.hidden = true;
+      document.body.classList.remove("modal-open");
+      try { openBtn.focus(); } catch (e) {}
+    }
+    openBtn.addEventListener("click", openTutorial);
+    if (closeBtn) closeBtn.addEventListener("click", closeTutorial);
+    modal.addEventListener("click", function (ev) {
+      if (ev.target && ev.target.getAttribute("data-close-tutorial") !== null) {
+        closeTutorial();
+      }
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && !modal.hidden) closeTutorial();
+    });
+    $all("a[data-external]", modal).forEach(function (a) {
+      a.addEventListener("click", function (ev) {
+        var href = a.getAttribute("href") || "";
+        if (!/^https?:\/\//i.test(href)) return;
+        ev.preventDefault();
+        openExternalUrl(href);
+      });
+    });
   }
 
   // ---------------- 状态页 ----------------
@@ -1204,6 +1241,7 @@
     initMarkdownLinks();
     initChat();
     initConfig();
+    initTutorial();
     initStatus();
     initUpdateCheck();
     loadConfig();

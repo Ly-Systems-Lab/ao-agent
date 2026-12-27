@@ -260,10 +260,16 @@ def test_config_io():
         check("未设置的密钥标未填写",
               keys["WECOM_BOT_SECRET"]["is_set"] is True
               and keys["CC_MQTT_PASSWORD"]["is_set"] is False)
-        check("首屏只展开云端大模型 + 聊天平台总开关",
+        check("首屏只展开主力大模型 + 聊天平台总开关",
               [s["id"] for s in view["sections"] if not s["collapsed"]]
               == ["llm", "platform"])
         by_id = {s["id"]: s for s in view["sections"]}
+        check("主力大模型分组名与教程提示",
+              by_id["llm"]["title"] == "主力大模型"
+              and "配置教程" in by_id["llm"]["desc"]
+              and "博查 Bocha" in by_id["search"]["desc"],
+              str((by_id["llm"]["title"], by_id["llm"]["desc"],
+                   by_id["search"]["desc"])))
         master_keys = [f["key"] for f in by_id["platform"]["fields"]]
         wecom_keys = [f["key"] for f in by_id["wecom"]["fields"]]
         check("总开关只放平台选择与自启，不含企微凭据",
@@ -332,7 +338,7 @@ def test_config_io():
                                           "CC_CLOUD_API_KEY": "k"})
         txt = open(newp, encoding="utf-8").read()
         check("新建模板含 PLATFORM=wecom 与分组",
-              "PLATFORM=wecom" in txt and "云端大模型" in txt
+              "PLATFORM=wecom" in txt and "主力大模型" in txt
               and "CC_CLOUD_MODEL=m" in txt)
         check("空值 / 特殊值编码可读回",
               web_config.load_env_file(dup).get("CC_CLOUD_MODEL") == "three")
@@ -1055,6 +1061,14 @@ def test_http():
                   and "github.com/Ly-Systems-Lab/ao-agent" in p
                   and "gitee.com/LY115LY/ao-agent" in p
                   for p in (config_panel, status_panel)))
+        check("配置向导含教程入口与弹窗",
+              'id="btn-open-tutorial"' in config_panel
+              and "配置教程" in config_panel
+              and 'id="tutorial-modal"' in page
+              and "智谱 BigModel" in page
+              and "open.bochaai.com" in page
+              and "/assets/tutorial/zhipu-apikey.jpg" in page
+              and "/assets/tutorial/bocha-apikey.jpg" in page)
         code, raw, hs = _http(port, "GET", "/markdown.js")
         check("GET /markdown.js 200",
               code == 200 and b"BitMarkdown" in raw
@@ -1086,6 +1100,13 @@ def test_http():
               code == 200 and hs.get("Content-Type", "").startswith("image/png")
               and raw.startswith(b"\x89PNG\r\n\x1a\n")
               and b"Exif\x00\x00" not in raw and b"ICC_PROFILE" not in raw)
+        for tut_path in ("/assets/tutorial/zhipu-apikey.jpg",
+                         "/assets/tutorial/bocha-apikey.jpg"):
+            code, raw, hs = _http(port, "GET", tut_path)
+            check("GET %s 200 且是干净 JPEG" % tut_path,
+                  code == 200 and hs.get("Content-Type", "") == "image/jpeg"
+                  and raw.startswith(b"\xff\xd8\xff") and len(raw) > 1000
+                  and b"Exif\x00\x00" not in raw and b"ICC_PROFILE" not in raw)
         check("Web 启动署名常量含版权与双仓链接",
               "Copyright 2026 Ly-Systems-Lab" in web.ATTRIBUTION_LINE
               and "github.com/Ly-Systems-Lab/ao-agent" in web.ATTRIBUTION_LINE

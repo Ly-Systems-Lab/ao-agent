@@ -23,18 +23,18 @@ from core.agent_vision import default_vision_provider
 from core.harness_edge import device_control_enabled
 
 # ---------------- Schema ----------------
-# 第一版 Web 向导：云端大模型（必填）+「聊天平台机器人」总开关（可选）直接展示；
+# 第一版 Web 向导：主力大模型（必填）+「聊天平台机器人」总开关（可选）直接展示；
 # 各平台具体凭据（企业微信 / 飞书 / Slack）折叠在「高级设置」里各自成组，
 # 保持小白用户看到的首屏简单，也避免某平台的凭据混进总开关。
 SCHEMA = [
     {
         "id": "llm",
-        "title": "云端大模型",
-        "desc": "比特默认使用云端 OpenAI 兼容接口；API Key 只保存在本机 .env，不会回传浏览器。",
+        "title": "主力大模型",
+        "desc": "比特默认使用的大模型：云端 OpenAI 兼容接口或本地 Ollama；API Key 只保存在本机 .env，不会回传浏览器。首次配置可点上方「配置教程」查看智谱 / 博查示例。",
         "collapsed": False,
         "fields": [
             {
-                "key": "CC_HARNESS", "label": "默认模型", "type": "select",
+                "key": "CC_HARNESS", "label": "模型来源", "type": "select",
                 "default": "openai",
                 "options": [["openai", "云端 API（OpenAI 兼容）"],
                             ["ollama", "本地 Ollama（仅 PC）"]],
@@ -102,9 +102,9 @@ SCHEMA = [
              "default": "glm-4v-flash"},
             {"key": "CC_VISION_API_KEY", "label": "云端视觉 API Key（留空不开启云端识图）",
              "type": "secret",
-             "help": "留空 = 未配置云端视觉 API Key（纯文本主模型无法识图）；同厂商可与主云端填同一个 Key，不同厂商填各自 Key。"},
+             "help": "留空 = 未配置云端视觉 API Key（纯文本主模型无法识图）；同厂商可与主力大模型填同一个 Key，不同厂商填各自 Key。"},
             {"key": "CC_VISION_BASE_URL", "label": "云端视觉 API 地址", "type": "text",
-             "placeholder": "留空沿用云端大模型 API 地址"},
+             "placeholder": "留空沿用主力大模型 API 地址"},
             {"key": "CC_VISION_LOCAL_MODEL", "label": "本地视觉模型", "type": "text",
              "default": "qwen2.5vl:7b", "placeholder": "仅 PC 本地 Ollama 后端使用"},
         ],
@@ -112,6 +112,7 @@ SCHEMA = [
     {
         "id": "search",
         "title": "联网搜索",
+        "desc": "推荐选择「博查 Bocha」；搜索接口地址留空即可（默认已填写）。申请搜索 Key 的步骤见上方「配置教程」。",
         "collapsed": True,
         "fields": [
             {"key": "CC_WEB_SEARCH", "label": "启用联网搜索", "type": "bool", "default": "1"},
@@ -578,20 +579,20 @@ def normalize_values(raw, current_env, root=None, env_path=None):
 
     harness = (merged.get("CC_HARNESS") or "openai").strip().lower()
     if harness not in ("openai", "ollama"):
-        errors.append("默认模型只能是 openai 或 ollama")
+        errors.append("模型来源只能是 openai 或 ollama")
 
     base = (merged.get("CC_CLOUD_BASE_URL") or "").strip()
     model = (merged.get("CC_CLOUD_MODEL") or "").strip()
     key_present = bool((merged.get("CC_CLOUD_API_KEY") or "").strip())
     if harness == "openai" or base or model or key_present:
         if not base:
-            errors.append("请填写云端大模型的 API 地址")
+            errors.append("请填写主力大模型的 API 地址")
         elif not _valid_url(base):
-            errors.append("云端大模型的 API 地址必须是 http:// 或 https:// 开头")
+            errors.append("主力大模型的 API 地址必须是 http:// 或 https:// 开头")
         if not model:
-            errors.append("请填写云端大模型的模型名称")
+            errors.append("请填写主力大模型的模型名称")
         if harness == "openai" and not key_present:
-            errors.append("请填写云端大模型的 API Key")
+            errors.append("请填写主力大模型的 API Key")
 
     # 企业微信：要么整段留空（不启用），要么把机器人凭据填齐。
     # 入口鉴权由企微后台的「可使用成员 / 可见范围」控制，桥不再要求本地白名单。
