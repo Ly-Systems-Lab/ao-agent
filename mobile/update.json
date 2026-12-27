@@ -1,7 +1,7 @@
 {
-  "versionCode": 23,
-  "versionName": "0.2.11",
-  "downloadUrl": "https://github.com/Ly-Systems-Lab/ao-agent/releases/download/mobile-0.2.11/ao-agent-0.2.11.apk",
-  "mirrorUrl": "https://gitee.com/LY115LY/ao-agent/releases/download/mobile-0.2.11/ao-agent-0.2.11.apk",
-  "notes": "项目更名为 AO Agent（ao-agent），助手比特 BiTe；更新检查与仓库链接切换到新地址。覆盖安装会保留本机数据。"
+  "versionCode": 25,
+  "versionName": "0.2.13",
+  "downloadUrl": "https://github.com/Ly-Systems-Lab/ao-agent/releases/download/mobile-0.2.13/ao-agent-0.2.13.apk",
+  "mirrorUrl": "https://gitee.com/LY115LY/ao-agent/releases/download/mobile-0.2.13/ao-agent-0.2.13.apk",
+  "notes": "配置向导新增配置教程（智谱 / 博查），「云端大模型」改为「主力大模型」；覆盖安装会保留本机数据。"
 }

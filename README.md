@@ -8,11 +8,11 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: Apache-2.0" title="许可证：Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-2E7D32?style=flat-square"></a>
-  <a href="../../releases"><img alt="Version 2.7.7" title="最新发行版：v2.7.7" src="https://img.shields.io/badge/version-2.7.7-0A7EA4?style=flat-square"></a>
+  <a href="../../releases"><img alt="Version 2.7.8" title="最新发行版：v2.7.8" src="https://img.shields.io/badge/version-2.7.8-0A7EA4?style=flat-square"></a>
   <a href="#快速开始"><img alt="Platform: Windows / Linux" title="目标平台：Windows / Linux（Python 3.11+）" src="https://img.shields.io/badge/platform-Windows%20%2F%20Linux-C51A4A?style=flat-square"></a>
   <a href="#android-手机端"><img alt="Android 8+" title="Android 8.0+（arm64-v8a）" src="https://img.shields.io/badge/Android-8%2B-3DDC84?style=flat-square&logo=android&logoColor=white"></a>
   <a href="#android-手机端"><img alt="HarmonyOS compatible" title="支持安装 APK 的 HarmonyOS（如 HarmonyOS 2/3/4）；HarmonyOS NEXT 不适用" src="https://img.shields.io/badge/HarmonyOS-%E5%85%BC%E5%AE%B9-0A59F7?style=flat-square"></a>
-  <a href="../../releases/download/mobile-0.2.11/ao-agent-0.2.11.apk"><img alt="Download Android APK" title="直接下载 Android 安装包 v0.2.11" src="https://img.shields.io/badge/Android-%E4%B8%8B%E8%BD%BD%E5%AE%89%E8%A3%85%E5%8C%85-3DDC84?style=flat-square&logo=android&logoColor=white"></a>
+  <a href="../../releases/download/mobile-0.2.13/ao-agent-0.2.13.apk"><img alt="Download Android APK" title="直接下载 Android 安装包 v0.2.13" src="https://img.shields.io/badge/Android-%E4%B8%8B%E8%BD%BD%E5%AE%89%E8%A3%85%E5%8C%85-3DDC84?style=flat-square&logo=android&logoColor=white"></a>
   <a href="app/core/harness_edge.py"><img alt="Harness: Ollama / OpenAI-compatible" title="模型：不绑定具体型号，本地 Ollama / 云端 OpenAI 兼容，向上兼容" src="https://img.shields.io/badge/harness-Ollama%20%2B%20OpenAI--compatible-4B67B4?style=flat-square"></a>
   <a href="#设备控制协议mqtt"><img alt="Devices: MQTT · multi-device" title="设备：MQTT 多设备兼容（P4 平板 / 曼波小车 / 平衡小车为日常在用的参考实现）" src="https://img.shields.io/badge/devices-MQTT%20%C2%B7%20multi--device-660066?style=flat-square"></a>
   <a href="requirements.txt"><img alt="Dependencies: 4" title="第三方依赖：4 个（其余为标准库）" src="https://img.shields.io/badge/dependencies-4-lightgrey?style=flat-square"></a>
@@ -20,7 +20,7 @@
 
 🔗 **仓库**：[GitHub](https://github.com/Ly-Systems-Lab/ao-agent) · [Gitee](https://gitee.com/LY115LY/ao-agent)
 
-📱 **手机安装**：只需下载 [`ao-agent-0.2.11.apk`](../../releases/download/mobile-0.2.11/ao-agent-0.2.11.apk)（Android 8+，约 19.3 MB）
+📱 **手机安装**：只需下载 [`ao-agent-0.2.13.apk`](../../releases/download/mobile-0.2.13/ao-agent-0.2.13.apk)（Android 8+，约 19.4 MB）
 
 > **AO Agent（啊噢）** 是一个轻量、本地运行的**聊天 + 工具调用 Agent 伙伴**（模型可切换本地 Ollama 或云端 OpenAI 兼容接口），内置的 AI 伙伴叫 **比特 BiTe**：
 > 它会记住你告诉过它的事，有自己的称呼与说话风格，能通过终端或你常用的聊天平台陪你聊天，
@@ -104,7 +104,7 @@
 ## Android 手机端
 
 <p align="center">
-  <a href="../../releases/download/mobile-0.2.11/ao-agent-0.2.11.apk"><img alt="下载 Android 安装包" title="直接下载 Android 安装包 v0.2.11" src="https://img.shields.io/badge/Android-%E4%B8%8B%E8%BD%BD%E5%AE%89%E8%A3%85%E5%8C%85-3DDC84?style=flat-square&logo=android&logoColor=white"></a>
+  <a href="../../releases/download/mobile-0.2.13/ao-agent-0.2.13.apk"><img alt="下载 Android 安装包" title="直接下载 Android 安装包 v0.2.13" src="https://img.shields.io/badge/Android-%E4%B8%8B%E8%BD%BD%E5%AE%89%E8%A3%85%E5%8C%85-3DDC84?style=flat-square&logo=android&logoColor=white"></a>
 </p>
 
 - **系统要求**：Android 8.0+（arm64-v8a）；支持安装 APK 的 HarmonyOS（如 HarmonyOS 2/3/4）也可使用，HarmonyOS NEXT 不适用。
@@ -473,6 +473,7 @@ v2 新增的测试覆盖：上下文预算与滚动摘要、上下文回显开�
 - **v2.7.5**：调整默认 / 温柔人格与聊天能力边界：默认与温柔人格改为「比特星球小怪兽」的开放身份，不再写工程化自我描述；能力边界不再点名列举做不到的功能（如闹钟 / 计时器），改为只陈述当前真实能力、不谎报也不把路说死、不提内部硬规则 / 工具白名单，普通聊天更自然，工具调度护栏保持不变。Web「对话」页清理底部存储说明与署名，仅保留极浅色小字「回答由 AI 生成，仅供参考」；项目源、版权与署名链接移到「配置」「状态」两页底部。
 - **v2.7.6**：修复 Web 对话页布局：对话页锁定视口高度，只有消息列表区域可滚动，顶部工具栏、输入区与「回答由 AI 生成，仅供参考」固定在底部；解决手机端输入区不贴底、整页与消息区同时可滑动的双滚动问题（配置 / 状态页保持正常整页滚动）。
 - **v2.7.7**：项目更名为 **AO Agent**（仓库 `ao-agent`，中文「啊噢」），AI 伙伴保留为 **比特 BiTe**；同步更新仓库与下载链接、Web 控制台标题与页脚、默认 / 温柔人格称呼、移动端更新清单与 Android 安装包（v0.2.11 / versionCode 23）。
+- **v2.7.8**：Web 配置向导新增「配置教程」入口与弹窗（以智谱大模型 / 博查联网搜索为例，含操作步骤与示意图，官网链接可直接跳转系统浏览器）；配置分组「云端大模型」更名为「主力大模型」、「默认模型」改为「模型来源」，相关说明与校验提示同步更新；移动端更新清单与 Android 安装包更新为 v0.2.13（versionCode 25）。
 
 </details>
 
