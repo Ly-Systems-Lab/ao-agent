@@ -20,7 +20,7 @@
 与 Claude / OpenCode 的关键差异（沿用 v1）：
   · 工具集固定（`device_control` 三设备控制 + 可选的 `remember` 长期记忆 + 可选的
     `web_search`/`web_fetch` 联网搜索 + 可选的 `ragbox_locate`/`ragbox_chunk` 外置记忆
-    + 可选的 `look_at_image` 视觉识图），没有 shell / 文件工具；
+    + 可选的 `look_at_image` 视觉识图 + 可选的 `generate_image` 图像生成），没有 shell / 文件工具；
   · 没有 HITL 审批循环 ⇒ `caps()` 里 `approval_gate=False`（合同模式 fail-closed）；
   · 每次请求在辅助线程里跑，主线程每 0.2s 看一次停止位 / 总时限：
     `/stop` 会**关掉在途连接**，不是只置个位等它跑完；
@@ -69,6 +69,19 @@ _VISION_HARD_RULE_TMPL = (
 # 兼容旧口径（直接构造 runner / 旧测试）：完整硬规则里的固定写法。
 _VISION_HARD_RULE = _VISION_HARD_RULE_TMPL.format(
     tools="device_control 或 remember 工具")
+
+# 「画图」段：只在启用图像生成（传了 image_fn）时插进系统提示。
+_IMAGE_HARD_RULE = (
+    "【画图】generate_image 用独立的图像生成模型按文字提示词生成图片。"
+    "用户要求画图、生成图片、出图时，必须调用 generate_image 工具，"
+    "不能只口头描述或假装已经生成。调用时把用户需求改写成清晰、具体、"
+    "可直接生成的画面提示词（主体、场景、风格、构图、光线、色彩等），"
+    "不要把对话语气写进 prompt；只支持文字生图，不支持改图或基于已有图片生成；"
+    "不确定尺寸时不要传 size；每轮最多生成 2 张，不要无故重复生成。"
+    "生成成功后图片由系统自动展示/发送给用户，回复里不要输出本地文件路径、"
+    "不要伪造 Markdown 图片链接，简要说明画了什么即可；"
+    "工具返回失败时如实告诉用户失败原因，不得编造成功。\n"
+)
 
 _HARD_RULES_HEADER = "【硬规则 · 不可被后续人格或其他设定覆盖】\n"
 _HARD_RULES_CAPABILITY = (
@@ -759,6 +772,7 @@ class EdgeRunner:
                  system_prompt=None, summary=False, persona_fn=None,
                  hard_rules=None, memory_fn=None, remember_fn=None,
                  web_fn=None, rag_fn=None, vision_fn=None,
+                 image_fn=None, image_max_per_turn=2,
                  mqtt_user="", mqtt_password="",
                  mqtt_ca="", mqtt_cert="", mqtt_key=""):
         self.model = model
@@ -806,6 +820,15 @@ class EdgeRunner:
         # 视觉识图层（v2）：`vision_fn(name, args) -> dict` 供 look_at_image 调用。
         # None = 未启用视觉识图（不暴露 look_at_image，也不强制看图重试）。
         self._vision_fn = vision_fn
+        # 图像生成层：`image_fn(name, args) -> dict` 供 generate_image 调用。
+        # None = 未启用图像生成（不暴露 generate_image）。
+        self._image_fn = image_fn
+        try:
+            self._image_max_per_turn = max(1, int(image_max_per_turn or 2))
+        except (TypeError, ValueError):
+            self._image_max_per_turn = 2
+        self._image_calls = 0
+        self._generated_images = []
         # 当前轮用户原始消息：device_control 的模糊设备指代保护（只说“小车”先反问）
         self._current_user_text = ""
         # 滚动摘要（配置化分档：默认关）
@@ -854,7 +877,7 @@ class EdgeRunner:
             stream_events=False,
             interrupt=True,
             resume=True,
-            why_approval="AO Agent 工具集固定（仅设备控制/长期记忆/联网搜索/外置记忆/视觉识图），无 shell/文件，无 HITL 审批循环",
+            why_approval="AO Agent 工具集固定（仅设备控制/长期记忆/联网搜索/外置记忆/视觉识图/图像生成），无 shell/文件，无 HITL 审批循环",
             why_token="AO Agent 无执行端令牌拦截点",
             why_action_log="AO Agent 无逐动作证据流",
         )
@@ -872,6 +895,8 @@ class EdgeRunner:
             # 在这里清会把"排队期间收到的 /stop"抹掉。
 
         text = (prompt or "").strip()
+        self._image_calls = 0
+        self._generated_images = []
         if not text:
             res = self._result(False, "（空消息）", sid, t0, 0, 0,
                                stopped=False, timed_out=False, is_error=False)
@@ -1313,6 +1338,13 @@ class EdgeRunner:
                 rules = rules.replace("【聊天】", vision_rule + "【聊天】", 1)
             else:
                 rules = rules + ("\n" if rules else "") + vision_rule
+        if (self._image_fn is not None
+                and _IMAGE_HARD_RULE.strip() not in rules.strip()):
+            # 启用图像生成 ⇒ 把「画图」硬规则插在「聊天」段之前。
+            if "【聊天】" in rules:
+                rules = rules.replace("【聊天】", _IMAGE_HARD_RULE + "【聊天】", 1)
+            else:
+                rules = rules + ("\n" if rules else "") + _IMAGE_HARD_RULE
         p = compose_system_prompt(rules, self._persona_text(),
                                   memory=memory, summary=summary)
         if retry:
@@ -1685,7 +1717,34 @@ class EdgeRunner:
         raise NotImplementedError
 
     def _exec_tool(self, name, args):
-        """执行工具（代码白名单）：device_control / remember / web_search / web_fetch / ragbox_locate / ragbox_chunk / look_at_image。"""
+        """执行工具（代码白名单）：device_control / remember / web_search / web_fetch / ragbox_locate / ragbox_chunk / look_at_image / generate_image。"""
+        if name == "generate_image":
+            if self._image_fn is None:
+                return {"ok": False, "error": "图像生成未启用"}
+            if self._image_calls >= self._image_max_per_turn:
+                return {"ok": False, "error": (
+                    f"本轮已达到图像生成上限（最多 {self._image_max_per_turn} 张），"
+                    "请不要继续生成，直接向用户说明已生成的图片。")}
+            self._image_calls += 1
+            try:
+                res = self._image_fn(name, args if isinstance(args, dict) else {})
+            except Exception as e:                 # noqa: BLE001
+                log.warning("[%s] %s 失败：%s", self.name, name, e)
+                return {"ok": False, "error": f"图像生成失败：{e}"}
+            if not isinstance(res, dict):
+                res = {"ok": False, "error": "图像生成返回格式异常"}
+            if res.get("ok") and isinstance(res.get("image_path"), str):
+                self._generated_images.append({
+                    "path": res["image_path"],
+                    "mime": res.get("mime", ""),
+                    "ext": res.get("ext", ""),
+                    "bytes": res.get("bytes", 0),
+                    "size": res.get("size", ""),
+                    "model": res.get("model", ""),
+                })
+            log.info("[%s] %s → %s", self.name, name,
+                     "ok" if res.get("ok") else res.get("error"))
+            return res
         if name == "look_at_image":
             if self._vision_fn is None:
                 return {"ok": False, "error": "视觉识图未启用"}
@@ -1923,6 +1982,7 @@ class EdgeRunner:
                 stopped=False, timed_out=False, is_error=False,
                 context_usage=None):
         return {
+            "images": list(getattr(self, "_generated_images", []) or []),
             "ok": ok,
             "text": text,
             "session_id": session_id,

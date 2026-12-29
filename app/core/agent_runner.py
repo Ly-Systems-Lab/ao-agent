@@ -23,6 +23,7 @@ from core.harness_edge import (
 from core.harness_ollama import OllamaRunner
 from core.harness_openai import OpenAiRunner
 from core.agent_vision import VISION_TOOLS
+from core.agent_image import IMAGE_TOOLS
 from core.ragbox_memory import RAGBOX_TOOLS
 from core.web_search import WEB_TOOLS
 
@@ -42,7 +43,7 @@ class EdgeAgentRunner:
     def __init__(self, manager, mqtt_host="127.0.0.1", mqtt_port=1883,
                  mqtt_ack_timeout=30, timeout=600, shared=None, env=None,
                  persona_manager=None, memory_manager=None, web_service=None,
-                 ragbox_service=None, vision_service=None,
+                 ragbox_service=None, vision_service=None, image_service=None,
                  device_enabled=True,
                  mqtt_user="", mqtt_password="", mqtt_ca="",
                  mqtt_cert="", mqtt_key=""):
@@ -57,6 +58,8 @@ class EdgeAgentRunner:
         self.ragbox_service = ragbox_service
         # 视觉识图层（v2）：None = 未启用（不暴露 look_at_image）；VisionManager
         self.vision_service = vision_service
+        # 图像生成层：None = 未启用（不暴露 generate_image）；ImageManager
+        self.image_service = image_service
         # 设备控制：生产装配（build_edge_agent）按配置显式传入；默认关闭。
         # 直接构造本类（测试 / 旧调用）默认沿用旧行为（True）。
         self.device_enabled = bool(device_enabled)
@@ -110,6 +113,7 @@ class EdgeAgentRunner:
             memory_manager=self.memory_manager, web_service=self.web_service,
             ragbox_service=self.ragbox_service,
             vision_service=self.vision_service,
+            image_service=self.image_service,
             device_enabled=self.device_enabled,
             mqtt_user=self.mqtt_user, mqtt_password=self.mqtt_password,
             mqtt_ca=self.mqtt_ca, mqtt_cert=self.mqtt_cert,
@@ -128,6 +132,8 @@ class EdgeAgentRunner:
             names.extend(["ragbox_locate", "ragbox_chunk"])
         if self.vision_service is not None:
             names.append("look_at_image")
+        if self.image_service is not None:
+            names.append("generate_image")
         return names
 
     def live_model(self):
@@ -186,7 +192,7 @@ class EdgeAgentRunner:
             stream_events=False,
             interrupt=True,
             resume=True,
-            why_approval="AO Agent 工具集固定（仅设备控制/长期记忆/联网搜索/外置记忆/视觉识图），无 shell/文件，无 HITL 审批循环",
+            why_approval="AO Agent 工具集固定（仅设备控制/长期记忆/联网搜索/外置记忆/视觉识图/图像生成），无 shell/文件，无 HITL 审批循环",
             why_token="AO Agent 无执行端令牌拦截点",
             why_action_log="AO Agent 无逐动作证据流",
         )
@@ -203,7 +209,7 @@ class EdgeAgentRunner:
     def _build_inner(self, profile):
         persona_fn = (self.persona_manager.current_prompt
                       if self.persona_manager is not None else None)
-        memory_fn = remember_fn = web_fn = rag_fn = vision_fn = None
+        memory_fn = remember_fn = web_fn = rag_fn = vision_fn = image_fn = None
         extra_tools = []
         if self.memory_manager is not None:
             memory_fn = self.memory_manager.recall_text
@@ -218,6 +224,9 @@ class EdgeAgentRunner:
         if self.vision_service is not None:
             vision_fn = self.vision_service.run_tool
             extra_tools.extend(VISION_TOOLS)
+        if self.image_service is not None:
+            image_fn = self.image_service.run_tool
+            extra_tools.extend(IMAGE_TOOLS)
         base_tools = list(TOOLS) if self.device_enabled else []
         tools = base_tools + extra_tools
         # 没有启用的能力段（设备 / 搜索 / 外置记忆）不写进系统提示词，
@@ -234,7 +243,8 @@ class EdgeAgentRunner:
             shared=self._shared, summary=getattr(profile, "summary", False),
             persona_fn=persona_fn, tools=tools, hard_rules=hard_rules,
             memory_fn=memory_fn, remember_fn=remember_fn, web_fn=web_fn,
-            rag_fn=rag_fn, vision_fn=vision_fn,
+            rag_fn=rag_fn, vision_fn=vision_fn, image_fn=image_fn,
+            image_max_per_turn=getattr(self.image_service, "max_per_turn", 2),
             mqtt_user=self.mqtt_user, mqtt_password=self.mqtt_password,
             mqtt_ca=self.mqtt_ca, mqtt_cert=self.mqtt_cert,
             mqtt_key=self.mqtt_key)

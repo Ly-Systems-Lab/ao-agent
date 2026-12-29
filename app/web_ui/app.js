@@ -112,6 +112,8 @@
 
   var welcomeTemplate = null;
   var attachmentCache = {};
+  var attachmentBlobCache = {};
+  var imageViewerState = { url: "", meta: null };
   var mdRenderer = null;
   var mdRendererInit = false;
   var katexLoading = null;
@@ -227,13 +229,151 @@
       if (!res.ok) throw new Error("图片加载失败");
       return res.blob();
     }).then(function (blob) {
+      attachmentBlobCache[id] = blob;
       return URL.createObjectURL(blob);
     }).catch(function () {
       delete attachmentCache[id];
+      delete attachmentBlobCache[id];
       return "";
     });
     attachmentCache[id] = p;
     return p;
+  }
+
+  function appendImageNode(parent, meta, cls, beforeNode) {
+    if (!parent || !meta || !meta.id) return null;
+    var img = el("img", {
+      class: "msg-image" + (cls ? " " + cls : ""),
+      alt: "生成的图片",
+      title: "点按查看大图"
+    });
+    img.setAttribute("data-attachment-id", meta.id);
+    attachmentUrl(meta.id).then(function (url) {
+      if (url) img.src = url;
+      else img.alt = "图片已失效";
+    });
+    img.addEventListener("click", function () {
+      if (img.src && img.src.indexOf("blob:") === 0) {
+        openImageViewer(img.src, meta);
+      }
+    });
+    if (beforeNode && beforeNode.parentNode === parent) {
+      parent.insertBefore(img, beforeNode);
+    } else {
+      parent.appendChild(img);
+    }
+    return img;
+  }
+
+  function imageExt(meta) {
+    var name = (meta && meta.name) || "";
+    var m = /\.([a-z0-9]{2,5})$/i.exec(name);
+    if (m) {
+      var ext = m[1].toLowerCase();
+      if (ext === "jpeg") return "jpg";
+      if (ext === "png" || ext === "jpg" || ext === "webp" || ext === "gif") return ext;
+    }
+    var mime = String((meta && meta.mime) || "").toLowerCase();
+    if (mime.indexOf("jpeg") >= 0) return "jpg";
+    if (mime.indexOf("webp") >= 0) return "webp";
+    if (mime.indexOf("gif") >= 0) return "gif";
+    return "png";
+  }
+
+  function generatedFilename(meta) {
+    var d = new Date();
+    function p2(n) { return (n < 10 ? "0" : "") + n; }
+    var stamp = String(d.getFullYear()) + p2(d.getMonth() + 1) + p2(d.getDate())
+      + "-" + p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds());
+    return "bit-image-" + stamp + "." + imageExt(meta);
+  }
+
+  function blobToBase64(blob) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () {
+        var s = String(fr.result || "");
+        var i = s.indexOf(",");
+        resolve(i >= 0 ? s.slice(i + 1) : s);
+      };
+      fr.onerror = function () { reject(new Error("读取图片失败")); };
+      fr.readAsDataURL(blob);
+    });
+  }
+
+  function saveViewedImage() {
+    var st = imageViewerState;
+    if (!st || !st.url) return;
+    var filename = generatedFilename(st.meta);
+    if (window.BitAndroid && typeof window.BitAndroid.saveImage === "function") {
+      var cached = (st.meta && st.meta.id) ? attachmentBlobCache[st.meta.id] : null;
+      var blobPromise = cached ? Promise.resolve(cached)
+        : fetch(st.url).then(function (res) { return res.blob(); });
+      blobPromise.then(blobToBase64).then(function (b64) {
+        var mime = (st.meta && st.meta.mime) || "image/png";
+        var res = String(window.BitAndroid.saveImage(b64, filename, mime) || "");
+        if (res.indexOf("ok:") === 0) {
+          toast("已保存到 " + res.slice(3));
+        } else if (res.indexOf("pending:") === 0) {
+          toast(res.slice(8));
+        } else {
+          toast("保存失败：" + (res.replace(/^err:/, "") || "未知错误"), true);
+        }
+      }).catch(function (err) {
+        toast("保存失败：" + errList(err), true);
+      });
+      return;
+    }
+    var a = document.createElement("a");
+    a.href = st.url;
+    a.download = filename;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () {
+      try { document.body.removeChild(a); } catch (e) {}
+    }, 500);
+    toast("已开始保存图片；如浏览器弹出下载提示请允许");
+  }
+
+  function openImageViewer(url, meta) {
+    var modal = $("#image-viewer");
+    if (!modal) return;
+    imageViewerState = { url: url, meta: meta || null };
+    var img = $("#image-viewer-img");
+    var nameEl = $("#image-viewer-name");
+    if (img) img.src = url;
+    if (nameEl) nameEl.textContent = (meta && meta.name) || "生成的图片";
+    modal.hidden = false;
+    document.body.classList.add("modal-open");
+  }
+
+  function closeImageViewer() {
+    var modal = $("#image-viewer");
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    var img = $("#image-viewer-img");
+    if (img) img.removeAttribute("src");
+    imageViewerState = { url: "", meta: null };
+    var tut = $("#tutorial-modal");
+    if (!tut || tut.hidden) document.body.classList.remove("modal-open");
+  }
+
+  function initImageViewer() {
+    var modal = $("#image-viewer");
+    if (!modal) return;
+    var closeBtn = $("#btn-viewer-close");
+    var saveBtn = $("#btn-viewer-save");
+    if (closeBtn) closeBtn.addEventListener("click", closeImageViewer);
+    if (saveBtn) saveBtn.addEventListener("click", saveViewedImage);
+    modal.addEventListener("click", function (ev) {
+      if (ev.target && ev.target.getAttribute("data-close-viewer") !== null) {
+        closeImageViewer();
+      }
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && !modal.hidden) closeImageViewer();
+    });
   }
 
   function addBubble(role, text, opts) {
@@ -252,6 +392,11 @@
         });
       }
       body.appendChild(img);
+    }
+    if (opts.images && opts.images.length) {
+      opts.images.forEach(function (meta) {
+        appendImageNode(body, meta, "generated");
+      });
     }
     var textNode = el("div", { class: "text" });
     body.appendChild(textNode);
@@ -335,6 +480,11 @@
       if (ev.kind !== "command") {
         var useMd = ev.ok !== false && !ev.stopped;
         setBubbleText(bubble, ev.text || "（没有返回内容）", { markdown: useMd });
+      }
+      if (ev.images && ev.images.length) {
+        ev.images.forEach(function (meta) {
+          appendImageNode(bubble.body, meta, "generated", bubble.text);
+        });
       }
       if (ev.ok === false) bubble.root.classList.add("error");
       if (ev.session_switched && ev.session_id) {
@@ -580,6 +730,7 @@
         && m.kind !== "command" && !m.stopped;
       var bubble = addBubble(role, m.text || "", {
         image: m.image || null,
+        images: m.images || null,
         markdown: useMd
       });
       if (m.kind === "error") bubble.root.classList.add("error");
@@ -775,9 +926,16 @@
   var PRESETS = [
     { name: "智谱 GLM-4-Flash", base: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash" },
     { name: "DeepSeek", base: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-    { name: "通义百炼", base: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
+    { name: "通义百炼", base: "", model: "qwen-plus", needsBase: true },
     { name: "FreeModel（第三方中转）", base: "https://api.freemodel.dev/v1", model: "", relay: true },
     { name: "FaroAPI（第三方中转）", base: "https://faroapi.com/v1", model: "", relay: true }
+  ];
+
+  var IMAGE_PRESETS = [
+    { name: "阿里云百炼 · qwen-image-2.1-pro",
+      base: "",
+      model: "qwen-image-2.1-pro",
+      needsBase: true }
   ];
 
   function fieldInputId(key) { return "cfg-" + key; }
@@ -938,13 +1096,39 @@
     (data.sections || []).forEach(function (sec) {
       if (sec.collapsed && !advancedShown) {
         advancedShown = true;
-        form.appendChild(el("div", { class: "advanced-title", text: "高级设置（视觉 / 搜索 / 企业微信 / 飞书 / Slack / MQTT / 运行参数）" }));
+        form.appendChild(el("div", { class: "advanced-title", text: "高级设置（视觉 / 图像生成 / 搜索 / 企业微信 / 飞书 / Slack / MQTT / 运行参数）" }));
       }
       var details = el("details", { class: "config-section", "data-section": sec.id });
       if (!sec.collapsed) details.open = true;
       details.appendChild(el("summary", { text: sec.title }));
       var body = el("div", { class: "section-body" });
       if (sec.desc) body.appendChild(el("p", { class: "section-desc", text: sec.desc }));
+      if (sec.id === "image_gen") {
+        var imagePresetRow = el("div", { class: "preset-row" });
+        IMAGE_PRESETS.forEach(function (p) {
+          var btn = el("button", { class: "chip", type: "button", text: "填入：" + p.name });
+          btn.addEventListener("click", function () {
+            var base = document.getElementById(fieldInputId("CC_IMAGE_GEN_BASE_URL"));
+            var model = document.getElementById(fieldInputId("CC_IMAGE_GEN_MODEL"));
+            if (p.base && base) base.value = p.base;
+            if (model) model.value = p.model || "";
+            if (p.needsBase) {
+              toast("已填入模型名；请填入百炼控制台给你的专属 API 地址（每人不同）和 API Key");
+              if (base && typeof base.scrollIntoView === "function") {
+                try { base.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) {}
+              }
+            } else {
+              toast("已填入 " + p.name + "；请填写图像模型 API Key，并打开「启用图像生成」");
+            }
+          });
+          imagePresetRow.appendChild(btn);
+        });
+        body.appendChild(imagePresetRow);
+        body.appendChild(el("p", {
+          class: "preset-note",
+          text: "阿里云百炼的图像 API 地址每人不同（形如 https://ws-<前缀>.cn-beijing.maas.aliyuncs.com/compatible-mode/v1），请从百炼控制台复制你的地址填入；模板只填模型名。"
+        }));
+      }
       if (sec.id === "llm") {
         var presetRow = el("div", { class: "preset-row" });
         PRESETS.forEach(function (p) {
@@ -953,7 +1137,7 @@
             var base = document.getElementById(fieldInputId("CC_CLOUD_BASE_URL"));
             var model = document.getElementById(fieldInputId("CC_CLOUD_MODEL"));
             var harness = document.getElementById(fieldInputId("CC_HARNESS"));
-            if (base) base.value = p.base;
+            if (p.base && base) base.value = p.base;
             if (model) model.value = p.model || "";
             if (harness) harness.value = "openai";
             var picker = document.getElementById("model-picker");
@@ -966,6 +1150,11 @@
                 mstatus.className = "model-status warn";
               }
               toast("已填入 " + p.name + " 的 API 地址；请填写 API Key 后可点「获取模型列表」选择模型，列表不一定齐全，也可手动输入");
+            } else if (p.needsBase) {
+              toast("已填入模型名；请填入百炼控制台给你的专属 API 地址（每人不同）和 API Key");
+              if (base && typeof base.scrollIntoView === "function") {
+                try { base.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) {}
+              }
             } else {
               toast("已填入 " + p.name + " 的地址和模型；请再填写你的 API Key");
             }
@@ -975,7 +1164,7 @@
         body.appendChild(presetRow);
         body.appendChild(el("p", {
           class: "preset-note",
-          text: "标注「第三方中转」的模板为非官方第三方服务，我们不提供任何担保；其可用性、模型列表/质量、计费与隐私合规均以服务商为准。API Key 与对话内容会经第三方服务器转发，请谨慎评估并勿发送敏感信息。"
+          text: "标注「第三方中转」的模板为非官方第三方服务，我们不提供任何担保；其可用性、模型列表/质量、计费与隐私合规均以服务商为准。API Key 与对话内容会经第三方服务器转发，请谨慎评估并勿发送敏感信息。阿里云百炼的 API 地址每人不同，请从百炼控制台复制你的专属地址填入。"
         }));
       }
       (sec.fields || []).forEach(function (f) {
@@ -1172,16 +1361,23 @@
       ])
     ]));
 
-    // 视觉 / 搜索 / 外置记忆
+    // 视觉 / 图像生成 / 搜索 / 外置记忆
     var v = data.vision;
     var visionText = "未启用";
     if (v) visionText = (v.provider || "") + " · " + (v.model || "（未配置）");
+    var im = data.image || {};
+    var imageText = "未启用";
+    if (im.enabled) {
+      imageText = "已启用 · " + (im.model || "（未配置）") +
+        (im.max_per_turn ? (" · 每轮最多 " + im.max_per_turn + " 张") : "");
+    }
     var ws = data.web_search || {};
     var rag = data.ragbox || {};
     cards.appendChild(el("div", { class: "card" }, [
       el("h3", { text: "扩展能力" }),
       kvList([
         ["视觉识图", visionText],
+        ["图像生成", imageText],
         ["联网搜索", ws.enabled ? ("已启用 · " + ws.provider) : "未启用"],
         ["外置记忆", rag.enabled ? "已启用" : "未启用"]
       ])
@@ -1386,6 +1582,7 @@
     initChat();
     initConfig();
     initTutorial();
+    initImageViewer();
     initStatus();
     initUpdateCheck();
     loadConfig();

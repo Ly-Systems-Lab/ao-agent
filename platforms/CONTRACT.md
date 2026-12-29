@@ -107,6 +107,20 @@
 
 ---
 
+## 三之三·附、可选点：生成图片的送达（`plat_prepare_images` / `plat_send_images`）
+
+图像生成工具（`generate_image`）产出的是**本机图片文件**，内核在最终答复阶段按平台能力送达：
+
+| 适配点 | 语义 | 平台答案 |
+|---|---|---|
+| `plat_prepare_images(paths)` | 上传图片并返回要追加进最终答复的 Markdown 片段 `{snippets, errors}` | 飞书：`im.v1.image.create` 拿 `image_key`，追加 `![生成的图片](image_key)` 到卡片 Markdown（卡片不认外部图片 URL） |
+| `plat_send_images(chat, ctype, paths)` | 在最终文字答复之后另发图片消息，返回每条 `{sent, errcode, errmsg}` | 企微：现有长连接 `aibot_upload_media_init/chunk/finish` 取 `media_id` → `aibot_send_msg` `msgtype=image`（≤2MB，png/jpg/gif；不另起 WS 连接） |
+
+两者都不实现的平台：内核会在文字答复后明确提示「图片已生成，但当前平台暂不支持直接发送图片」，
+不静默丢图，也不让模型在正文里伪造成功。上传/发送失败会把原因如实告诉用户（不影响主答复文字）。
+
+---
+
 ## 三之四、重连之后：**平台会不会把断线期间的事件补投给你？**
 
 这一条平台之间差得很远，而且**默认答案是"会"** —— 不处理的话，用户会看到一串

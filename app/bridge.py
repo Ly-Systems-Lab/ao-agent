@@ -308,6 +308,7 @@ class WeComBridge(_BridgeCommon, WeComPlatformMixin, WeComCodecMixin,
         self._receipt_lock = threading.Lock()   # 同一时刻只让一个发送方在等
         self._receipt_cv = threading.Condition()
         self._receipt = None
+        self._receipt_payload = None   # 完整响应帧（上传临时素材取 upload_id/media_id 用）
         self._receipt_pending = False
         self._receipt_want = ""    # 正在等哪一帧的回执（req_id），用于过滤无关回执
 

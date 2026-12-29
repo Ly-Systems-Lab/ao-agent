@@ -3,7 +3,10 @@
 `40058` / `42045` / 10 分钟窗口**全部只在这个文件里**出现 —— 这是平台层该有的样子。
 """
 
+import base64
+import hashlib
 import json
+import os
 import queue
 import threading
 import time
@@ -12,9 +15,13 @@ import uuid
 import requests
 
 from common import log, knob
+from core.agent_vision import detect_image_mime
 from core.text import chunk_md, split_half
 
 STREAM_LIMIT = 20480          # 平台硬上限，超了必然 40058
+WECOM_MEDIA_CHUNK_BYTES = 512 * 1024   # 智能机器人长连接分片上传：每片 ≤512KB（base64 前）
+WECOM_MEDIA_MAX_CHUNKS = 100
+WECOM_IMAGE_MAX_BYTES = 2 * 1024 * 1024   # 机器人图片消息上限 2MB（png/jpg/gif）
 
 
 class Stream:
@@ -102,6 +109,113 @@ class Stream:
 
 
 class WeComOutboundMixin:
+    def upload_media(self, path, media_type="image"):
+        """通过现有长连接分片上传临时素材（init → chunk… → finish），返回 media_id。
+
+        ⚠️ 必须在已有 WS 连接上发（不能另起连接，同 bot 第二条连接会把桥踢掉）；
+        每一步都等平台回执并取响应 body 里的 upload_id / media_id。
+        """
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError as e:
+            raise RuntimeError(f"读取待上传图片失败：{e}")
+        if not data:
+            raise RuntimeError("待上传图片是空文件")
+        total_size = len(data)
+        total_chunks = (total_size + WECOM_MEDIA_CHUNK_BYTES - 1) // WECOM_MEDIA_CHUNK_BYTES
+        if total_chunks > WECOM_MEDIA_MAX_CHUNKS:
+            raise RuntimeError(
+                f"图片过大（{total_size} 字节，需 {total_chunks} 个分片，上限 {WECOM_MEDIA_MAX_CHUNKS}）")
+        filename = os.path.basename(path)[:200] or "image.png"
+        init_frame = {
+            "cmd": "aibot_upload_media_init",
+            "headers": {"req_id": self._new_req_id()},
+            "body": {
+                "type": media_type,
+                "filename": filename,
+                "total_size": total_size,
+                "total_chunks": total_chunks,
+                "md5": hashlib.md5(data).hexdigest(),
+            },
+        }
+        r = self._send_wait_full(
+            init_frame, f"upload_media_init[{filename}] {total_size}B/{total_chunks}块")
+        if not r.get("sent"):
+            raise RuntimeError(r.get("errmsg") or f"上传初始化失败（errcode={r.get('errcode')}）")
+        payload = r.get("payload") if isinstance(r.get("payload"), dict) else {}
+        pbody = payload.get("body") if isinstance(payload.get("body"), dict) else {}
+        upload_id = pbody.get("upload_id") or payload.get("upload_id") or ""
+        if not upload_id:
+            raise RuntimeError("上传初始化没有返回 upload_id")
+        for idx in range(total_chunks):
+            chunk = data[idx * WECOM_MEDIA_CHUNK_BYTES:
+                         (idx + 1) * WECOM_MEDIA_CHUNK_BYTES]
+            chunk_frame = {
+                "cmd": "aibot_upload_media_chunk",
+                "headers": {"req_id": self._new_req_id()},
+                "body": {
+                    "upload_id": upload_id,
+                    "chunk_index": idx,
+                    "base64_data": base64.b64encode(chunk).decode("ascii"),
+                },
+            }
+            r = self._send_wait_full(
+                chunk_frame, f"upload_media_chunk {idx + 1}/{total_chunks}")
+            if not r.get("sent"):
+                raise RuntimeError(
+                    r.get("errmsg") or f"分片 {idx + 1}/{total_chunks} 上传失败（errcode={r.get('errcode')}）")
+        finish_frame = {
+            "cmd": "aibot_upload_media_finish",
+            "headers": {"req_id": self._new_req_id()},
+            "body": {"upload_id": upload_id},
+        }
+        r = self._send_wait_full(finish_frame, f"upload_media_finish {filename}")
+        if not r.get("sent"):
+            raise RuntimeError(r.get("errmsg") or f"上传完成失败（errcode={r.get('errcode')}）")
+        payload = r.get("payload") if isinstance(r.get("payload"), dict) else {}
+        pbody = payload.get("body") if isinstance(payload.get("body"), dict) else {}
+        media_id = pbody.get("media_id") or payload.get("media_id") or ""
+        if not media_id:
+            raise RuntimeError("上传完成没有返回 media_id")
+        return media_id
+
+
+    def send_image(self, chatid, chat_type, path):
+        """主动推送一张本地图片：先上传拿 media_id，再发 msgtype=image。"""
+        if not chatid:
+            return {"sent": False, "errcode": None, "errmsg": "no chatid"}
+        try:
+            if not os.path.isfile(path):
+                return {"sent": False, "errcode": None, "errmsg": "图片文件不存在"}
+            size = os.path.getsize(path)
+            if size <= 0:
+                return {"sent": False, "errcode": None, "errmsg": "图片文件为空"}
+            if size > WECOM_IMAGE_MAX_BYTES:
+                return {"sent": False, "errcode": None,
+                        "errmsg": f"图片超过企业微信 2MB 上限（当前 {size / (1024 * 1024):.1f}MB）"}
+            with open(path, "rb") as f:
+                head = f.read(16)
+            mime, _ext = detect_image_mime(head)
+            if mime not in ("image/png", "image/jpeg", "image/gif"):
+                return {"sent": False, "errcode": None,
+                        "errmsg": "企业微信图片仅支持 PNG / JPEG / GIF"}
+            media_id = self.upload_media(path, "image")
+        except Exception as e:                     # noqa: BLE001
+            return {"sent": False, "errcode": None,
+                    "errmsg": f"{type(e).__name__}: {e}"}
+        self._note_side(chatid, chat_type)
+        frame = {
+            "cmd": "aibot_send_msg",
+            "headers": {"req_id": self._new_req_id()},
+            "body": {
+                "chatid": chatid, "chat_type": int(chat_type),
+                "msgtype": "image", "image": {"media_id": media_id},
+            },
+        }
+        return self._send_wait(frame, f"image -> {chatid} (type={chat_type}) {size}B")
+
+
     def send_markdown(self, chatid, chat_type, content, wait=True):
         """主动推送。返回 {sent, errcode, errmsg}。
 

@@ -24,6 +24,7 @@ from core.agent_models import (
 from core.agent_persona import PersonaManager
 from core.agent_runner import EdgeAgentRunner
 from core.agent_vision import vision_manager_from_env, web_uploads_dir
+from core.agent_image import image_manager_from_env
 from core.ragbox_memory import ragbox_service_from_env
 from core.harness_edge import device_control_enabled
 from core.web_search import search_service_from_env
@@ -39,6 +40,7 @@ class EdgeApp:
     web_service: object
     ragbox_service: object
     vision_service: object
+    image_service: object
     runner: EdgeAgentRunner
 
 
@@ -54,7 +56,9 @@ def build_edge_agent(get, get_int, get_bool=None, env=None, root=None,
       才构造，否则 `None`（不暴露 web_search/web_fetch）；外置记忆：配置了
       `CC_RAGBOX_BIN` 才构造，否则 `None`（不暴露 ragbox_locate/ragbox_chunk）；
       视觉识图：默认构造（本地/云端视觉后端，`CC_VISION=0` 可关闭），
-      不启用时不暴露 look_at_image。
+      不启用时不暴露 look_at_image；
+      图像生成：默认关闭（`CC_IMAGE_GEN=0`），启用后构造云端图像后端并暴露
+      generate_image。
     """
     root = root or ROOT
     env = ENV if env is None else env
@@ -86,6 +90,9 @@ def build_edge_agent(get, get_int, get_bool=None, env=None, root=None,
         get, get_int, get_bool, env=env, root=root,
         fallback_cloud=model_manager.get("cloud"),
         extra_allowed_dirs=[web_uploads_dir(root)])
+    image_service = image_manager_from_env(
+        get, get_int, get_bool, env=env, root=root,
+        fallback_cloud=model_manager.get("cloud"))
 
     def _mqtt_path(key):
         v = (get(key, "") or "").strip()
@@ -113,6 +120,7 @@ def build_edge_agent(get, get_int, get_bool=None, env=None, root=None,
         web_service=web_service,
         ragbox_service=ragbox_service,
         vision_service=vision_service,
+        image_service=image_service,
         device_enabled=device_enabled,
         mqtt_host=get("CC_MQTT_HOST", "127.0.0.1"),
         mqtt_port=get_int("CC_MQTT_PORT", 1883),
@@ -129,4 +137,5 @@ def build_edge_agent(get, get_int, get_bool=None, env=None, root=None,
                    memory_manager=memory_manager,
                    web_service=web_service,
                    ragbox_service=ragbox_service,
-                   vision_service=vision_service, runner=runner)
+                   vision_service=vision_service,
+                   image_service=image_service, runner=runner)

@@ -4,6 +4,7 @@
 所以两边对着看就知道"哪些是平台差异、哪些是内核语义"。
 """
 
+from common import log
 from platforms.feishu.outbound import FeishuBubble
 
 
@@ -55,3 +56,16 @@ class FeishuPlatformMixin:
     # ⑥ 分片与错误码
     def plat_send_chunks(self, chatid, chat_type, text):
         return self.send_chunks(chatid, chat_type, text)
+
+    # ⑦ 生成图片：上传拿 image_key，内嵌进最终卡片 Markdown（不另发独立消息）
+    def plat_prepare_images(self, paths):
+        snippets = []
+        errors = []
+        for path in (paths or []):
+            try:
+                key = self.upload_image(path)
+                snippets.append(f"![生成的图片]({key})")
+            except Exception as e:                 # noqa: BLE001
+                log.warning("[feishu] 生成图片上传失败：%s", e)
+                errors.append(f"{type(e).__name__}: {e}")
+        return {"snippets": snippets, "errors": errors}

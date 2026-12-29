@@ -52,3 +52,17 @@ class WeComPlatformMixin:
     # ⑥ 分片与错误码
     def plat_send_chunks(self, chatid, chat_type, text):
         return self.send_chunks(chatid, chat_type, text)
+
+    # ⑦ 生成图片送达（可选能力；内核在最终文字答复之后调用）
+    def plat_send_images(self, chatid, chat_type, paths):
+        out = []
+        for path in (paths or []):
+            try:
+                r = self.send_image(chatid, chat_type, path)
+            except Exception as e:                 # noqa: BLE001
+                r = {"sent": False, "errcode": None,
+                     "errmsg": f"{type(e).__name__}: {e}"}
+            rr = dict(r) if isinstance(r, dict) else {"sent": False, "errmsg": "结果异常"}
+            rr["path"] = path
+            out.append(rr)
+        return out

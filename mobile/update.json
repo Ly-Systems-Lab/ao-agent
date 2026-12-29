@@ -1,7 +1,7 @@
 {
-  "versionCode": 29,
-  "versionName": "0.2.17",
-  "downloadUrl": "https://github.com/Ly-Systems-Lab/ao-agent/releases/download/mobile-0.2.17/ao-agent-0.2.17.apk",
-  "mirrorUrl": "https://gitee.com/LY115LY/ao-agent/releases/download/mobile-0.2.17/ao-agent-0.2.17.apk",
-  "notes": "配置页新增模型列表自动探测与第三方中转模板（FreeModel / FaroAPI）及教程；修复手机端长回答 Markdown/公式渲染裁切；覆盖安装会保留本机数据。"
+  "versionCode": 34,
+  "versionName": "0.2.22",
+  "downloadUrl": "https://github.com/Ly-Systems-Lab/ao-agent/releases/download/mobile-0.2.22/ao-agent-0.2.22.apk",
+  "mirrorUrl": "https://gitee.com/LY115LY/ao-agent/releases/download/mobile-0.2.22/ao-agent-0.2.22.apk",
+  "notes": "新增可选图像生成工具（默认关闭，独立云端图像模型，支持识图后按风格再画）；生成图片可点按查看大图并保存到相册；配置页新增图像生成分组并修正阿里云百炼地址说明；优化图像生成配置文案；覆盖安装会保留本机数据。"
 }

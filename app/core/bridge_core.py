@@ -2223,6 +2223,20 @@ class CoreMixin:
             log.exception("[vision] /vision 处理失败")
             return f"⚠️ 处理 `/vision` 时出错：{type(e).__name__}: {e}"
 
+    # -- /image：AO Agent 图像生成层（Agent 层单真源 data/agent_image.json）--
+
+    def _image_command(self, arg, userid):
+        """`/image` 是 Agent 层原生能力（与 `/vision` 同理，控制面只转发）。"""
+        runner = getattr(self, "runner", None)
+        im = getattr(runner, "image_service", None) if runner is not None else None
+        if im is None:
+            return "当前没有启用图像生成（CC_IMAGE_GEN=0）。"
+        try:
+            return im.command(arg, actor=userid)
+        except Exception as e:                     # noqa: BLE001
+            log.exception("[image] /image 处理失败")
+            return f"⚠️ 处理 `/image` 时出错：{type(e).__name__}: {e}"
+
     # -- /compact：AO Agent 手动压缩当前会话上下文（Agent 层原生能力）--
 
     def _compact_async(self, arg, chatid, chat_type, userid, response_url):
@@ -3788,7 +3802,7 @@ class CoreMixin:
                 rp.close()
                 rp = None
             light_status = task_flow.task_status_from_run(res)
-            self._report(job, res, cwd, session_id, note, st)
+            self._report_with_images(job, res, cwd, session_id, note, st)
             # 合同任务：**桥**求值 + 发判据回执（放在正文之后，别抢正文的位置）。
             if task_id and task_doc:
                 self._task_finish(task_id, task_doc, res, cwd, chatid, chat_type)
@@ -3834,6 +3848,76 @@ class CoreMixin:
                                          export_dir=self._task_dir("exports"))
                 except Exception as e:             # noqa: BLE001
                     log.error("[ledger] 轻账本收尾失败 %s：%s", light_id, e)
+
+
+    @staticmethod
+    def _res_image_paths(res):
+        out = []
+        if not isinstance(res, dict):
+            return out
+        for it in (res.get("images") or []):
+            if not isinstance(it, dict):
+                continue
+            p = it.get("path") or it.get("image_path")
+            if isinstance(p, str) and p and os.path.isfile(p) and p not in out:
+                out.append(p)
+        return out
+
+    def _report_with_images(self, job, res, cwd, session_id, note="", st=None):
+        """把本轮生成的图片随最终答复送达（平台可选能力）。"""
+        paths = self._res_image_paths(res)
+        if not paths or job.get("remote"):
+            return self._report(job, res, cwd, session_id, note, st)
+        report_res = res
+        send_after = None
+        prep_fn = getattr(self, "plat_prepare_images", None)
+        send_fn = getattr(self, "plat_send_images", None)
+        try:
+            if callable(prep_fn):
+                prep = prep_fn(paths) or {}
+                snippets = [s for s in (prep.get("snippets") or [])
+                            if isinstance(s, str) and s.strip()]
+                errs = [str(e) for e in (prep.get("errors") or []) if str(e).strip()]
+                if snippets or errs:
+                    report_res = dict(res)
+                    t = str(res.get("text") or "")
+                    if snippets:
+                        t = (t + "\n\n" + "\n\n".join(snippets)).strip()
+                    if errs:
+                        t += "\n\n> ⚠️ 图片已生成，但发送到平台失败：" + "；".join(errs)
+                    report_res["text"] = t
+            elif callable(send_fn):
+                send_after = send_fn
+            else:
+                report_res = dict(res)
+                report_res["text"] = (
+                    str(res.get("text") or "")
+                    + "\n\n> 🖼 图片已生成，但当前平台暂不支持直接发送图片，"
+                      "可在 Web 控制台或本机查看。")
+        except Exception as e:                     # noqa: BLE001
+            log.exception("[image] 准备生成图片发送失败：%s", e)
+            report_res = dict(res)
+            report_res["text"] = (
+                str(res.get("text") or "")
+                + f"\n\n> ⚠️ 图片发送失败：{type(e).__name__}: {e}")
+        self._report(job, report_res, cwd, session_id, note, st)
+        if send_after:
+            errs = []
+            try:
+                results = send_after(job["chatid"], job["chat_type"], paths) or []
+                for i, r in enumerate(results):
+                    if isinstance(r, dict) and not r.get("sent"):
+                        errs.append(str(r.get("errmsg") or f"第 {i + 1} 张发送失败"))
+            except Exception as e:                 # noqa: BLE001
+                log.exception("[image] 发送生成图片失败：%s", e)
+                errs.append(f"{type(e).__name__}: {e}")
+            if errs:
+                try:
+                    self.plat_send_text(
+                        job["chatid"], job["chat_type"],
+                        "⚠️ 图片已生成，但发送失败：" + "；".join(errs))
+                except Exception as e:             # noqa: BLE001
+                    log.error("[image] 图片失败提示也没发出去：%s", e)
 
 
     def _report(self, job, res, cwd, session_id, note="", st=None):
@@ -4023,6 +4107,16 @@ class CoreMixin:
                 self.plat_reply(response_url,
                                 self._vision_command(
                                     text.strip()[len("/vision"):].strip(),
+                                    userid))
+                return
+        # `/image`：AO Agent 图像生成层（与 `/vision` 同理，控制面只转发）。
+        if (lowered == "/image" or lowered.startswith("/image ")
+                or lowered.startswith("/image\t")):
+            _rv = getattr(self, "runner", None)
+            if _rv is not None and hasattr(_rv, "image_service"):
+                self.plat_reply(response_url,
+                                self._image_command(
+                                    text.strip()[len("/image"):].strip(),
                                     userid))
                 return
         # `/compact`：AO Agent 手动压缩当前会话上下文（Agent 层原生能力）。

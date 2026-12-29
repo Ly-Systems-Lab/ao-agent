@@ -110,6 +110,36 @@ SCHEMA = [
         ],
     },
     {
+        "id": "image_gen",
+        "title": "图像生成（可选）",
+        "desc": "默认关闭。启用后比特可按提示词调用独立图像模型画图，并显示在对话中；与主力大模型、视觉识图互不影响。",
+        "collapsed": True,
+        "fields": [
+            {"key": "CC_IMAGE_GEN", "label": "启用图像生成", "type": "bool",
+             "default": "0",
+             "help": "填写 API 地址、Key、模型并打开后才会生效。"},
+            {"key": "CC_IMAGE_GEN_BASE_URL", "label": "图像模型 API 地址", "type": "text",
+             "placeholder": "百炼请从控制台复制你的专属地址（每人不同）；留空沿用主力大模型 API 地址",
+             "help": "OpenAI 兼容地址；留空沿用主力大模型 API 地址。阿里云百炼的地址每人不同，请以百炼控制台为准。"},
+            {"key": "CC_IMAGE_GEN_API_KEY", "label": "图像模型 API Key", "type": "secret",
+             "placeholder": "sk-...",
+             "help": "同厂商可与主力大模型填同一个 Key，不同厂商填各自 Key。"},
+            {"key": "CC_IMAGE_GEN_MODEL", "label": "图像模型名称", "type": "text",
+             "default": "qwen-image-2.1-pro",
+             "help": "模型列表通常不含图像模型，可直接手动填写。"},
+            {"key": "CC_IMAGE_GEN_SIZE", "label": "默认图片尺寸（可留空）", "type": "text",
+             "placeholder": "例如 1024x1024 或 auto",
+             "help": "留空由服务商决定；临时改尺寸可发 /image size <尺寸|auto|default>。"},
+            {"key": "CC_IMAGE_GEN_TIMEOUT", "label": "单次生成超时（秒）", "type": "number",
+             "default": "120",
+             "help": "默认 120 秒。"},
+            {"key": "CC_IMAGE_GEN_MAX_PER_TURN", "label": "每轮最多生成张数", "type": "number",
+             "default": "2", "help": "1~5，默认 2。"},
+            {"key": "CC_IMAGE_GEN_KEEP", "label": "生成图片保留张数", "type": "number",
+             "default": "100", "help": "默认 100 张。"},
+        ],
+    },
+    {
         "id": "search",
         "title": "联网搜索",
         "desc": "推荐选择「博查 Bocha」；搜索接口地址留空即可（默认已填写）。申请搜索 Key 的步骤见上方「配置教程」。",
@@ -425,6 +455,19 @@ def read_effective(root, env):
                 model = str(p.get("model") or "").strip()
                 if model:
                     eff[dst] = model
+    # 图像生成档案：显示当前图像模型 / 默认尺寸（档案存在时覆盖 .env 展示值）
+    image_path = _resolve_path(root, env.get("CC_IMAGE_GEN_FILE", ""),
+                               os.path.join("data", "agent_image.json"))
+    igd = _load_json_dict(image_path)
+    if igd and isinstance(igd.get("profiles"), dict):
+        iactive = str(igd.get("active") or "").strip() or "cloud"
+        iprof = igd["profiles"].get(iactive)
+        if isinstance(iprof, dict):
+            imodel = str(iprof.get("model") or "").strip()
+            if imodel:
+                eff["CC_IMAGE_GEN_MODEL"] = imodel
+            if "size" in iprof:
+                eff["CC_IMAGE_GEN_SIZE"] = str(iprof.get("size") or "")
     # 设备控制总开关：未显式写入时按「旧配置是否已填 MQTT 凭据」迁移展示，
     # 这样已部署的旧用户打开配置页看到的是已勾选，保存时不会意外关掉。
     if not str(eff.get("CC_DEVICE_CONTROL") or "").strip():
@@ -553,6 +596,15 @@ def normalize_values(raw, current_env, root=None, env_path=None):
             if key in ("CC_MQTT_PORT",) and n > 65535:
                 errors.append(f"{field.get('label', key)} 必须在 1~65535 之间")
                 continue
+            if key == "CC_IMAGE_GEN_TIMEOUT" and not (5 <= n <= 600):
+                errors.append("单次生成超时必须为 5~600 秒")
+                continue
+            if key == "CC_IMAGE_GEN_MAX_PER_TURN" and not (1 <= n <= 5):
+                errors.append("每轮最多生成张数必须为 1~5")
+                continue
+            if key == "CC_IMAGE_GEN_KEEP" and not (1 <= n <= 1000):
+                errors.append("生成图片保留张数必须为 1~1000")
+                continue
             updates[key] = str(n)
             continue
 
@@ -568,6 +620,18 @@ def normalize_values(raw, current_env, root=None, env_path=None):
         if key == "CC_VISION_BASE_URL" and s and not _valid_url(s):
             errors.append("云端视觉 API 地址必须是 http:// 或 https:// 开头（留空沿用主云端地址）")
             continue
+        if key == "CC_IMAGE_GEN_BASE_URL" and s and not _valid_url(s):
+            errors.append("图像模型 API 地址必须是 http:// 或 https:// 开头（留空沿用主力大模型地址）")
+            continue
+        if key == "CC_IMAGE_GEN_SIZE" and s:
+            if not re.fullmatch(r"auto|\d{2,4}x\d{2,4}", s, re.IGNORECASE):
+                errors.append("默认图片尺寸格式应为「宽x高」（如 1024x1024）或 auto；不确定请留空")
+                continue
+            if s.lower() != "auto":
+                w, h = s.lower().split("x", 1)
+                if not (64 <= int(w) <= 8192 and 64 <= int(h) <= 8192):
+                    errors.append("默认图片尺寸超出常见范围（宽/高应在 64~8192 之间；不确定请留空）")
+                    continue
 
     # 合并视图 = 生效值 + 本次更新（密钥留空用已保存值）
     merged = dict(eff)
@@ -757,6 +821,46 @@ def sync_vision_store(root, env, log_fn=None):
         return False
 
 
+def sync_image_store(root, env, log_fn=None):
+    """存在 `data/agent_image.json` 时同步图像生成档案（否则由 `.env` 种子生成）。"""
+    path = _resolve_path(root, env.get("CC_IMAGE_GEN_FILE", ""),
+                         os.path.join("data", "agent_image.json"))
+    if not os.path.exists(path):
+        return False
+    d = _load_json_dict(path)
+    if not d or not isinstance(d.get("profiles"), dict):
+        if log_fn:
+            log_fn.warning("[web] 图像生成档案文件不可解析，跳过同步：%s", path)
+        return False
+    profiles = d["profiles"]
+    cloud = profiles.get("cloud")
+    if not isinstance(cloud, dict):
+        cloud = {}
+    base_url = ((env.get("CC_IMAGE_GEN_BASE_URL") or "").strip()
+                or (env.get("CC_CLOUD_BASE_URL") or "").strip())
+    cloud.update({
+        "provider": "openai",
+        "model": ((env.get("CC_IMAGE_GEN_MODEL") or "").strip()
+                  or "qwen-image-2.1-pro"),
+        "base_url": base_url,
+        "api_key_env": ((env.get("CC_IMAGE_GEN_API_KEY_ENV") or "").strip()
+                        or "CC_IMAGE_GEN_API_KEY"),
+        "size": (env.get("CC_IMAGE_GEN_SIZE") or "").strip(),
+        "timeout": _as_pos_int(env.get("CC_IMAGE_GEN_TIMEOUT"), 120),
+    })
+    cloud.setdefault("label", "云端图像生成 (OpenAI 兼容)")
+    profiles["cloud"] = cloud
+    d["active"] = "cloud" if "cloud" in profiles else next(iter(profiles))
+    d["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    try:
+        _write_json_atomic(path, d)
+        return True
+    except Exception as e:                         # noqa: BLE001
+        if log_fn:
+            log_fn.warning("[web] 同步图像生成档案失败：%s", e)
+        return False
+
+
 def validate_and_prepare(raw, current_env, root=None):
     """返回 `(updates, errors, merged_env)`；供保存与连接测试共用。"""
     updates, errors = normalize_values(raw, current_env, root=root)
@@ -777,6 +881,7 @@ def save_config(env_path, raw, root=None, log_fn=None):
         # 没有任何字段变化：仍同步一次运行档案，保持幂等
         sync_model_store(root, merged, log_fn=log_fn)
         sync_vision_store(root, merged, log_fn=log_fn)
+        sync_image_store(root, merged, log_fn=log_fn)
         return merged
     try:
         update_env_file(env_path, updates)
@@ -784,6 +889,7 @@ def save_config(env_path, raw, root=None, log_fn=None):
         raise ConfigError(f"写入 .env 失败：{type(e).__name__}: {e}")
     sync_model_store(root, merged, log_fn=log_fn)
     sync_vision_store(root, merged, log_fn=log_fn)
+    sync_image_store(root, merged, log_fn=log_fn)
     return load_env_file(env_path)
 
 

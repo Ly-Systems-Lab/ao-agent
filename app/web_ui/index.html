@@ -219,6 +219,20 @@
     </section>
   </div>
 
+  <div id="image-viewer" class="image-viewer" hidden>
+    <div class="image-viewer-backdrop" data-close-viewer></div>
+    <div class="image-viewer-panel" role="dialog" aria-modal="true" aria-label="查看大图">
+      <div class="image-viewer-bar">
+        <span id="image-viewer-name" class="image-viewer-name"></span>
+        <div class="image-viewer-actions">
+          <button class="btn small" id="btn-viewer-save" type="button">保存图片</button>
+          <button class="btn ghost small" id="btn-viewer-close" type="button">关闭</button>
+        </div>
+      </div>
+      <img id="image-viewer-img" class="image-viewer-img" alt="查看大图">
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <script src="/vendor/markdown-it.min.js" defer></script>
   <script src="/markdown.js" defer></script>

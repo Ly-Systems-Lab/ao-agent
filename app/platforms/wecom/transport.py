@@ -21,10 +21,11 @@ class WeComTransportMixin:
         return uuid.uuid4().hex
 
 
-    def _deliver_receipt(self, rc, emsg="", req_id=None):
+    def _deliver_receipt(self, rc, emsg="", req_id=None, payload=None):
         """把平台回执交给**正在等待的那个**发送方（同一时刻只允许一个发送方等）。
 
         `rc is None` = 这个帧没有 errcode，不是回执，别去叫醒等待方。
+        `payload` 可选：完整响应帧（上传临时素材等需要取 body.upload_id / media_id）。
 
         ⚠️ **能对上 req_id 就必须对上**（2026-10-29 复核 #4）：早先任何带 errcode 的
         帧都会叫醒等待方 —— 上一条消息的迟到回执、甚至心跳相关帧，都可能被当成
@@ -46,6 +47,7 @@ class WeComTransportMixin:
                 return
             if self._receipt_pending and self._receipt is None:
                 self._receipt = (rc, emsg)
+                self._receipt_payload = payload
                 self._receipt_cv.notify_all()
 
 
@@ -63,16 +65,12 @@ class WeComTransportMixin:
     # -- 两条回复通道 --
 
 
-    def _send_wait(self, frame, label):
-        """发一帧并**等平台回执**。返回 {sent, errcode, errmsg}。
-
-        `errcode is None` 的语义是「**结果未知**」——帧可能到了也可能没到，
-        调用方不许据此重发（重发会让模型把同一件事再干一遍）。
-        ⚠️ 这个方法会阻塞，**绝不能**在 websocket 读线程上调（回执就在那条线程上收）。
-        """
+    def _send_wait_full(self, frame, label):
+        """同 `_send_wait`，但额外返回平台完整响应帧 `payload`（上传素材用）。"""
         with self._receipt_lock:
             with self._receipt_cv:
                 self._receipt = None
+                self._receipt_payload = None
                 self._receipt_pending = True
                 # 这次要等哪一帧的回执（供 `_deliver_receipt` 过滤无关回执）
                 self._receipt_want = ((frame.get("headers") or {}).get("req_id") or "")
@@ -82,11 +80,13 @@ class WeComTransportMixin:
                     # 必须和"发出去了但没回执"区分开：前者可以安全改道，后者不行。
                     log.error("[send] %s 没发出去：连接不在", label)
                     return {"sent": False, "errcode": None,
-                            "errmsg": "ws 未连接", "unsent": True}
+                            "errmsg": "ws 未连接", "unsent": True,
+                            "payload": None}
                 with self._receipt_cv:
                     got = self._receipt_cv.wait_for(
                         lambda: self._receipt is not None, timeout=knob("SEND_WAIT_SEC"))
                     rc, emsg = self._receipt if got else (None, "未收到平台回执")
+                    payload = getattr(self, "_receipt_payload", None) if got else None
             finally:
                 with self._receipt_cv:
                     self._receipt_pending = False
@@ -94,7 +94,23 @@ class WeComTransportMixin:
         sent = (rc == 0)
         level = log.info if sent else log.error
         level("[send] %s errcode=%s %s", label, rc, "" if sent else (emsg or "")[:160])
-        return {"sent": sent, "errcode": rc, "errmsg": emsg or ""}
+        return {"sent": sent, "errcode": rc, "errmsg": emsg or "",
+                "payload": payload}
+
+
+    def _send_wait(self, frame, label):
+        """发一帧并**等平台回执**。返回 {sent, errcode, errmsg}。
+
+        `errcode is None` 的语义是「**结果未知**」——帧可能到了也可能没到，
+        调用方不许据此重发（重发会让模型把同一件事再干一遍）。
+        ⚠️ 这个方法会阻塞，**绝不能**在 websocket 读线程上调（回执就在那条线程上收）。
+        """
+        full = self._send_wait_full(frame, label)
+        out = {"sent": full["sent"], "errcode": full["errcode"],
+               "errmsg": full["errmsg"]}
+        if full.get("unsent"):
+            out["unsent"] = True
+        return out
 
 
     def subscribe(self):
@@ -184,8 +200,17 @@ class WeComTransportMixin:
             return
 
         if cmd in ("aibot_respond_msg", "aibot_send_msg", "aibot_respond_welcome_msg",
-                   "aibot_respond_update_msg", "ping"):
+                   "aibot_respond_update_msg", "ping",
+                   "aibot_upload_media_init", "aibot_upload_media_chunk",
+                   "aibot_upload_media_finish"):
+            body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
             rc = msg.get("errcode")
+            if rc is None:
+                rc = body.get("errcode")
+            if (rc is None and cmd.startswith("aibot_upload_media_")
+                    and ("upload_id" in body or "media_id" in body)):
+                # 某些上传响应只带 body（upload_id / media_id）不带 errcode。
+                rc = 0
             if rc not in (0, None):
                 log.warning("[ws] %s 回执错误: %s", cmd,
                             json.dumps(msg, ensure_ascii=False)[:300])
@@ -194,18 +219,25 @@ class WeComTransportMixin:
             # 实测回执**不带 cmd**，但万一哪天带上了：也要能交给等待方，
             # 否则发送方会白等到超时，然后错误地报"没能送达"（还不走切片分支）。
             self._deliver_receipt(rc, msg.get("errmsg") or "",
-                                  (msg.get("headers") or {}).get("req_id"))
+                                  (msg.get("headers") or {}).get("req_id"),
+                                  payload=msg)
             return
 
         if not cmd:
+            body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
             rc = msg.get("errcode")
+            if rc is None:
+                rc = body.get("errcode")
+            if rc is None and ("upload_id" in body or "media_id" in body):
+                rc = 0
             if rc not in (0, None):
                 log.warning("[ws] 响应错误: %s", json.dumps(msg, ensure_ascii=False)[:300])
             else:
                 log.debug("[ws] 回执 errcode=0")
             # 实测：`aibot_send_msg` 的回执**没有 cmd 字段**，落在这个分支。
             self._deliver_receipt(rc, msg.get("errmsg") or "",
-                                  (msg.get("headers") or {}).get("req_id"))
+                                  (msg.get("headers") or {}).get("req_id"),
+                                  payload=msg)
             return
 
         log.info("[ws] 未处理 cmd=%r raw=%s", cmd, raw[:300])

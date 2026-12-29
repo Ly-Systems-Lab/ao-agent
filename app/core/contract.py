@@ -20,6 +20,8 @@
 | `plat_status_card(chat, ctype, user)` | 渲染状态卡 | 平台卡片对象 | ④ |
 | `plat_approval_card(req)` | 渲染审批卡 | 平台卡片对象 | ④ |
 | `plat_approval_update_card(token, req, allow, user)` | 审批卡改成已处理 | bool | ③④ |
+| `plat_prepare_images(paths)` | **可选**：上传本轮生成的图片，返回 `{snippets:[Markdown], errors:[...]}` 供内核追加进最终答复（如飞书 `image_key` 内嵌卡片） | dict | ③ |
+| `plat_send_images(chat, ctype, paths)` | **可选**：在最终文字答复之后另行发送本地图片（如企微上传临时素材后发 `msgtype=image`）；返回每条 `{sent, errcode, errmsg}` | list | ③ |
 
 ## 平台 → 内核（适配器只会调这两个）
 
@@ -27,6 +29,12 @@
 |---|---|
 | `core_handle_incoming(inc)` | `{userid, chatid, chat_type, raw_chatid, chattype, is_single, response_url, text, at_prefix, msgtype, dedupe_field, dedupe_key, reply_token}`；图片消息另带 `image_url`（直链）、`image_aeskey`（解密用，可空）、`image_keys`（回调里实际出现的字段名，仅用于日志/排错） |
 | `core_handle_card_action(act)` | `{key, userid, chatid, chat_type, raw_chatid, task_id, reply_token}` |
+
+**生成图片的送达契约**：图像生成工具产出的是本机文件，平台适配器按各自能力选择
+`plat_prepare_images`（上传后把引用内嵌进最终答复，如飞书 `![..](image_key)`）或
+`plat_send_images`（先发文字再单独发图片消息，如企微 `aibot_upload_media_*` + `aibot_send_msg`）。
+两者都不实现时，内核在文字答复后明确提示“图片已生成但当前平台暂不支持直接发送图片”，
+不会静默丢弃或伪造成功；发送失败会把平台原因如实补发给用户。
 
 **图片的契约**（2026-11-12 真机实测）：平台层**只负责**从回调里取出一个 http(s) 直链和
 解密密钥，**不下载、不落盘**（下载放在内核的 worker 线程里做 —— 回调跑在 websocket

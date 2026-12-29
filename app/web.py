@@ -54,7 +54,7 @@ from web_bridge import (
 from web_config import (
     ConfigError, config_view as _config_view, load_env_file, make_getters,
     read_effective, save_config as _save_config_file, _atomic_write_bytes,
-    sync_model_store, sync_vision_store, validate_and_prepare,
+    sync_model_store, sync_vision_store, sync_image_store, validate_and_prepare,
 )
 from web_sessions import MAX_SESSIONS, WebSessionStore, new_session_id
 from update_check import check_for_update
@@ -125,6 +125,8 @@ def _active_tools(edge):
         tools.extend(["ragbox_locate", "ragbox_chunk"])
     if getattr(edge, "vision_service", None) is not None:
         tools.append("look_at_image")
+    if getattr(edge, "image_service", None) is not None:
+        tools.append("generate_image")
     return tools
 
 
@@ -193,6 +195,8 @@ HELP_TEXT = """\
   /persona [编号|名字|set <文本>|reset] 查看 / 切换人格
   /memory [add|forget|search|clear ...] 查看 / 管理长期记忆
   /vision [local|cloud] [模型名]        查看 / 切换视觉识图后端
+  /image [模型名]                      查看 / 修改图像生成模型
+  /image size <尺寸|auto|default>      设置默认图片尺寸（如 1024x1024 / auto）
   /compact [重点]                      手动把当前会话压成摘要并清空历史
   /new                                 开新会话（清空当前对话上下文）
   /status                              查看当前模型 / 人格 / 记忆 / 工具 / 平台桥状态
@@ -519,6 +523,7 @@ class WebRuntime:
                         try:
                             sync_model_store(self.root, old_env, log_fn=self._log)
                             sync_vision_store(self.root, old_env, log_fn=self._log)
+                            sync_image_store(self.root, old_env, log_fn=self._log)
                         except Exception:          # noqa: BLE001
                             pass
                         if isinstance(e, ConfigError):
@@ -737,6 +742,16 @@ class WebRuntime:
                 vision_line = f"视觉识图：（读取失败：{type(ex).__name__}: {ex}）"
         else:
             vision_line = "视觉识图：未启用"
+        im = getattr(e, "image_service", None)
+        if im is not None:
+            try:
+                ip = im.current()
+                image_line = (f"图像生成：已启用 · 模型 {ip.model or '（未配置）'}"
+                              f" · 超时 {ip.timeout}s · 每轮最多 {im.max_per_turn} 张")
+            except Exception as ex:                # noqa: BLE001
+                image_line = f"图像生成：（读取失败：{type(ex).__name__}: {ex}）"
+        else:
+            image_line = "图像生成：未启用（CC_IMAGE_GEN=0）"
         tools = _active_tools(e)
         b = self._bridge.status()
         bridge_line = f"平台桥：{b.get('platform_label') or '机器人'} · {b.get('state')}"
@@ -744,7 +759,7 @@ class WebRuntime:
             bridge_line += f"（{b.get('detail')}）"
         return "\n".join([
             model_line, usage_line, persona_line, memory_line, web_line,
-            rag_line, vision_line, bridge_line,
+            rag_line, vision_line, image_line, bridge_line,
             "工具：" + " / ".join(tools),
             f"会话：{self.session_id}",
         ])
@@ -811,6 +826,16 @@ class WebRuntime:
                     return vm.command(arg, actor="web"), True
                 except Exception as e:             # noqa: BLE001
                     return f"⚠️ 处理 /vision 时出错：{type(e).__name__}: {e}", False
+            if (low == "/image" or low.startswith("/image ")
+                    or low.startswith("/image\t")):
+                arg = text[len("/image"):].strip()
+                im = getattr(self._edge, "image_service", None)
+                if im is None:
+                    return "当前没有启用图像生成（CC_IMAGE_GEN=0）。", False
+                try:
+                    return im.command(arg, actor="web"), True
+                except Exception as e:             # noqa: BLE001
+                    return f"⚠️ 处理 /image 时出错：{type(e).__name__}: {e}", False
             if (low == "/compact" or low.startswith("/compact ")
                     or low.startswith("/compact\t")):
                 arg = text[len("/compact"):].strip()
@@ -866,9 +891,45 @@ class WebRuntime:
             },
         }
 
+    def _adopt_generated_images(self, sid, items):
+        """把本轮生成的图片登记为 Web 会话附件（供气泡显示与会话持久化）。"""
+        out = []
+        for it in (items or []):
+            if not isinstance(it, dict):
+                continue
+            path = it.get("path") or it.get("image_path")
+            if not isinstance(path, str) or not path:
+                continue
+            try:
+                if not os.path.isfile(path):
+                    continue
+                size = os.path.getsize(path)
+                if size <= 0 or size > WEB_IMAGE_MAX_BYTES:
+                    self._log.warning("[web] 生成图片大小不合法，跳过：%s", path)
+                    continue
+                with open(path, "rb") as f:
+                    data = f.read(WEB_IMAGE_MAX_BYTES + 1)
+                if len(data) > WEB_IMAGE_MAX_BYTES:
+                    continue
+                mime, ext = detect_image_mime(data[:16])
+                if not mime or not ext:
+                    self._log.warning("[web] 生成图片格式不支持，跳过：%s", path)
+                    continue
+                meta = self._sessions.save_upload(
+                    sid, data, mime, ext, original_name="生成的图片" + ext)
+                out.append({
+                    "id": meta["id"], "mime": meta.get("mime") or mime,
+                    "name": meta.get("name") or ("生成的图片" + ext),
+                    "size": int(meta.get("size") or len(data)),
+                })
+            except Exception as e:                 # noqa: BLE001
+                self._log.warning("[web] 登记生成图片失败（%s）：%s", path, e)
+        return out
+
     def _persist_turn(self, sid, user_entry, assistant_text,
                       assistant_ok=True, assistant_stopped=False,
-                      save_context=True, assistant_kind=""):
+                      save_context=True, assistant_kind="",
+                      assistant_images=None):
         """把一轮对话写入本地会话库（顺带更新模型上下文快照）。"""
         if not sid:
             return
@@ -876,6 +937,8 @@ class WebRuntime:
             hist, summary = (self._snapshot_session(sid)
                              if save_context else (None, None))
             assistant = {"role": "assistant", "text": str(assistant_text or "")}
+            if assistant_images:
+                assistant["images"] = list(assistant_images)
             if assistant_ok is False:
                 assistant["kind"] = "error"
             elif assistant_kind:
@@ -960,10 +1023,16 @@ class WebRuntime:
 
             def work():
                 ev = {"type": "done", "ok": False, "text": "⚠️ 未知错误"}
+                res_images = []
                 try:
                     res = runner.run(model_text, session_id, self.root,
                                      on_progress=on_progress)
                     ev = self._result_event(res)
+                    if isinstance(res, dict) and res.get("images"):
+                        res_images = self._adopt_generated_images(
+                            session_id, res.get("images"))
+                        if res_images:
+                            ev["images"] = res_images
                 except Exception as e:             # noqa: BLE001
                     self._log.exception("[web] 对话异常")
                     ev = {"type": "done", "ok": False,
@@ -973,7 +1042,8 @@ class WebRuntime:
                 self._persist_turn(
                     session_id, user_entry, ev.get("text", ""),
                     assistant_ok=ev.get("ok"),
-                    assistant_stopped=bool(ev.get("stopped")))
+                    assistant_stopped=bool(ev.get("stopped")),
+                    assistant_images=res_images)
                 q.put(ev)
 
             worker = threading.Thread(target=work, daemon=True,
@@ -1039,6 +1109,18 @@ class WebRuntime:
                           "label": vp.display_label}
             except Exception as e:                 # noqa: BLE001
                 vision = {"error": f"{type(e).__name__}: {e}"}
+        im = getattr(edge, "image_service", None)
+        image_info = {"enabled": im is not None}
+        if im is not None:
+            try:
+                ip = im.current()
+                image_info.update({
+                    "model": ip.model or "", "label": ip.display_label,
+                    "size": ip.size or "",
+                    "max_per_turn": int(getattr(im, "max_per_turn", 2)),
+                })
+            except Exception as e:                 # noqa: BLE001
+                image_info["error"] = f"{type(e).__name__}: {e}"
         tools = _active_tools(edge)
         with self._notice_lock:
             notices = list(self._notices[-60:])
@@ -1055,6 +1137,7 @@ class WebRuntime:
             "memory_count": memory_count,
             "tools": tools,
             "vision": vision,
+            "image": image_info,
             "web_search": ({"enabled": True,
                             "provider": ws.provider_name}
                            if ws is not None else {"enabled": False}),

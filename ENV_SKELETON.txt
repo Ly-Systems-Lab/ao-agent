@@ -86,8 +86,20 @@ CC_OLLAMA_NUM_PREDICT=512
 # 聊天临时图片最多保留最近 N 张（wecom-inbox + feishu-inbox 合计，超了删最旧的；0 = 一张不留）
 # CC_IMAGE_KEEP=30
 
+# 可选：图像生成（默认关闭；开启 CC_IMAGE_GEN=1 并配置图像模型后，模型用 generate_image 工具画图）
+# 云端 OpenAI 兼容 /images/generations（参考阿里云百炼 qwen-image-2.1-pro；
+# 百炼 API 地址每人不同，请从百炼控制台复制你的专属地址）
+# CC_IMAGE_GEN=0
+# CC_IMAGE_GEN_BASE_URL=
+# CC_IMAGE_GEN_API_KEY=
+# CC_IMAGE_GEN_MODEL=qwen-image-2.1-pro
+# CC_IMAGE_GEN_SIZE=
+# CC_IMAGE_GEN_TIMEOUT=120
+# CC_IMAGE_GEN_MAX_PER_TURN=2
+# CC_IMAGE_GEN_KEEP=100
+
 # 云端副线参考（OpenAI 兼容）：智谱 https://open.bigmodel.cn/api/paas/v4 + glm-4-flash；
-# 百炼 https://dashscope.aliyuncs.com/compatible-mode/v1 + qwen；混元 Lite 已停服。
+# 百炼 API 地址每人不同（请从百炼控制台复制专属地址，形如 https://ws-xxxx.cn-beijing.maas.aliyuncs.com/compatible-mode/v1）+ qwen；混元 Lite 已停服。
 
 # ---------- 设备控制 MQTT（发布到 hub/command/<device>，等对应 /ack）----------
 # 协议不绑定设备：任意能联 MQTT 且可编程的设备按信封应答即可接入；

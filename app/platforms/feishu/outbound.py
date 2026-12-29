@@ -334,6 +334,34 @@ class FeishuOutboundMixin:
 
     # -- 主动推送 --
 
+    def upload_image(self, path):
+        """上传本地图片到飞书，返回 `image_key`（用于卡片 Markdown 内嵌 `![..](image_key)`）。"""
+        import io
+        import os
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError as e:
+            raise RuntimeError(f"读取待上传图片失败：{e}")
+        if not data:
+            raise RuntimeError("待上传图片是空文件")
+        from lark_oapi.api.im.v1 import CreateImageRequest, CreateImageRequestBody
+        body = (CreateImageRequestBody.builder()
+                .image_type("message").image(io.BytesIO(data)).build())
+        req = CreateImageRequest.builder().request_body(body).build()
+        res = self._feishu_call(
+            f"upload image {os.path.basename(path)} {len(data)}B",
+            lambda: self.cli.im.v1.image.create(req))
+        if not res.get("sent"):
+            raise RuntimeError(
+                f"飞书上传图片失败：code={res.get('errcode')} {res.get('errmsg') or ''}".strip())
+        raw = res.get("raw")
+        key = getattr(getattr(raw, "data", None), "image_key", None)
+        if not key:
+            raise RuntimeError("飞书上传图片没有返回 image_key")
+        return key
+
+
     def send_text(self, chatid, chat_type, text, wait=True):
         """主动推送一条文本。`wait` 参数保留只为与契约签名一致 ——
         HTTP 本身就是同步的，没有"不等回执"这个选项。"""

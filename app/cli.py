@@ -52,6 +52,8 @@ AO Agent 轻量 CLI · 原生命令
   /persona [编号|名字|set <文本>|reset] 查看 / 切换人格（默认 / 温柔 / 自定义）
   /memory [add|forget|search|clear ...] 查看 / 管理长期记忆
   /vision [local|cloud] [模型名]        查看 / 切换视觉识图后端（本地 Ollama / 云端视觉）
+  /image [模型名]                      查看 / 修改图像生成模型
+  /image size <尺寸|auto|default>      设置默认图片尺寸（如 1024x1024 / auto）
   /compact [重点]                      手动把当前会话压成摘要并清空历史（腾出上下文；可加关注点）
   /new                                 开新会话（清空当前对话上下文；人格 / 记忆 / 模型档案保留）
   /status                              查看当前模型 / 人格 / 记忆 / 联网搜索 / 外置记忆 / 视觉识图 / 设备控制状态
@@ -62,6 +64,7 @@ AO Agent 轻量 CLI · 原生命令
 + web_search / web_fetch（联网搜索，配置搜索源后才启用）
 + ragbox_locate / ragbox_chunk（外置记忆，配置 CC_RAGBOX_BIN 后才启用）
 + look_at_image（视觉识图，默认启用；CC_VISION=0 可关闭）
++ generate_image（图像生成，默认关闭；开启 CC_IMAGE_GEN 并配置图像模型后启用）
 + device_control（设备控制，默认关闭；配置 MQTT 并开启 CC_DEVICE_CONTROL 后启用）。"""
 
 
@@ -178,6 +181,16 @@ class CliSession:
                 vision_line = f"视觉识图：（读取失败：{type(ex).__name__}: {ex}）"
         else:
             vision_line = "视觉识图：未启用（CC_VISION=0）"
+        im = getattr(e, "image_service", None)
+        if im is not None:
+            try:
+                ip = im.current()
+                image_line = (f"图像生成：已启用 · 模型 {ip.model or '（未配置）'}"
+                              f" · 超时 {ip.timeout}s · 每轮最多 {im.max_per_turn} 张")
+            except Exception as ex:                # noqa: BLE001
+                image_line = f"图像生成：（读取失败：{type(ex).__name__}: {ex}）"
+        else:
+            image_line = "图像生成：未启用（CC_IMAGE_GEN=0）"
         r = e.runner
         fn = getattr(r, "enabled_tool_names", None)
         if callable(fn):
@@ -194,6 +207,8 @@ class CliSession:
                 tools.extend(["ragbox_locate", "ragbox_chunk"])
             if vs is not None:
                 tools.append("look_at_image")
+            if im is not None:
+                tools.append("generate_image")
         if getattr(r, "device_enabled", True):
             tls_on = bool(getattr(r, "mqtt_ca", "") or getattr(r, "mqtt_cert", "")
                           or getattr(r, "mqtt_key", ""))
@@ -207,7 +222,7 @@ class CliSession:
             bus_line = "设备控制：未启用（默认关闭；需配置 MQTT 并开启 CC_DEVICE_CONTROL）"
         return "\n".join([
             model_line, usage_line, persona_line, memory_line, web_line,
-            rag_line, vision_line, bus_line,
+            rag_line, vision_line, image_line, bus_line,
             "工具：" + " / ".join(tools),
             f"会话：{self.session_id}",
         ])
@@ -266,6 +281,11 @@ class CliSession:
             out = text
         else:
             out = "（没有返回内容）" if not res.get("is_error") else "❌ 请求失败（没有返回内容）"
+        images = [img for img in (res.get("images") or [])
+                  if isinstance(img, dict) and img.get("path")]
+        if images:
+            out += "\n\n" + "\n".join(
+                "🖼 图片已保存：" + str(img.get("path")) for img in images)
         return out, (0 if res.get("ok") else 1)
 
     # —— 行分派 ——
@@ -322,6 +342,13 @@ class CliSession:
             if vm is None:
                 return "当前没有启用 AO Agent 视觉识图层（CC_VISION=0）。", None
             return self._call("/vision", vm.command, arg, actor=self.actor), None
+        if (low == "/image" or low.startswith("/image ")
+                or low.startswith("/image\t")):
+            arg = text[len("/image"):].strip()
+            im = getattr(self.edge, "image_service", None)
+            if im is None:
+                return "当前没有启用图像生成（CC_IMAGE_GEN=0）。", None
+            return self._call("/image", im.command, arg, actor=self.actor), None
         if (low == "/compact" or low.startswith("/compact ")
                 or low.startswith("/compact\t")):
             arg = text[len("/compact"):].strip()
