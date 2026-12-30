@@ -6,7 +6,8 @@
 两者通过 `core/edge_app.py` 装配出**同一套**AO Agent 核心：模型档案（本地
 Ollama 主线 + 云端 OpenAI 兼容副线）、人格、长期记忆、联网搜索、外置记忆（RAGBox）、
 `EdgeAgentRunner`（工具：长期记忆 remember + 可选联网搜索 web_search/web_fetch
-+ 可选外置记忆 ragbox_locate/ragbox_chunk + 视觉识图 look_at_image；
++ 可选外置记忆 ragbox_locate/ragbox_chunk + 视觉识图 look_at_image
++ 时间工具 get_current_time（安卓端另有 set_alarm/set_timer/cancel_alarm）；
 设备控制 device_control 需配置并开启 CC_DEVICE_CONTROL 后才启用）。
 原生能力随时可被 AO 控制面接上（桥的 `/model` `/persona` `/memory` `/vision` 与这里
 调用的是同一套 manager.command）。
@@ -56,7 +57,7 @@ AO Agent 轻量 CLI · 原生命令
   /image size <尺寸|auto|default>      设置默认图片尺寸（如 1024x1024 / auto）
   /compact [重点]                      手动把当前会话压成摘要并清空历史（腾出上下文；可加关注点）
   /new                                 开新会话（清空当前对话上下文；人格 / 记忆 / 模型档案保留）
-  /status                              查看当前模型 / 人格 / 记忆 / 联网搜索 / 外置记忆 / 视觉识图 / 设备控制状态
+  /status                              查看当前模型 / 人格 / 记忆 / 联网搜索 / 外置记忆 / 视觉识图 / 时钟 / 设备控制状态
   /stop                                提示：运行中按 Ctrl+C 中断在途请求
   /quit  或  /exit                     退出
 
@@ -65,6 +66,7 @@ AO Agent 轻量 CLI · 原生命令
 + ragbox_locate / ragbox_chunk（外置记忆，配置 CC_RAGBOX_BIN 后才启用）
 + look_at_image（视觉识图，默认启用；CC_VISION=0 可关闭）
 + generate_image（图像生成，默认关闭；开启 CC_IMAGE_GEN 并配置图像模型后启用）
++ get_current_time（时钟感知，默认开启；安卓端另有 set_alarm / set_timer / cancel_alarm）
 + device_control（设备控制，默认关闭；配置 MQTT 并开启 CC_DEVICE_CONTROL 后启用）。"""
 
 
@@ -209,6 +211,12 @@ class CliSession:
                 tools.append("look_at_image")
             if im is not None:
                 tools.append("generate_image")
+            cs = getattr(e, "clock_service", None)
+            if cs is not None:
+                try:
+                    tools.extend(cs.enabled_tool_names())
+                except Exception:              # noqa: BLE001
+                    pass
         if getattr(r, "device_enabled", True):
             tls_on = bool(getattr(r, "mqtt_ca", "") or getattr(r, "mqtt_cert", "")
                           or getattr(r, "mqtt_key", ""))

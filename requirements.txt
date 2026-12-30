@@ -1,6 +1,6 @@
-# 桥的第三方依赖：requests / websocket-client / pycryptodome / paho-mqtt，
+# 桥的第三方依赖：requests / websocket-client / pycryptodome / tzdata / paho-mqtt，
 # 其余全部是标准库（argparse/json/logging/os/queue/re/sqlite3/subprocess/sys/
-# tempfile/threading/time/uuid/datetime/hashlib/urllib）。
+# tempfile/threading/time/uuid/datetime/hashlib/urllib/zoneinfo）。
 # paho-mqtt 只在 `CC_BUS=1`（跨设备总线）或 `CC_HARNESS=ollama` 的设备控制工具
 # 真正被调用时才 import；不开总线、不调工具的实例用不到它。
 #
@@ -12,6 +12,10 @@ websocket-client>=1.6
 # 只用来解**加密的图片消息**（AES-256-CBC）。不装它文本照常，
 # 收到图片会明确回「没装 pycryptodome ⇒ 解不了」，不会静默失败。
 pycryptodome>=3.18
+# Windows 的 Python 没有系统时区数据库；时钟感知/跨时区换算使用标准库
+# zoneinfo，需要 tzdata 提供 IANA 时区数据（Linux / 手机 rootfs 通常已自带，
+# 无网络时仍可按本机时区运行，跨时区/安卓时区解析会明确报错而不是乱算）。
+tzdata>=2024.1
 
 # 只有跑**飞书入口**才需要（`PLATFORM=feishu`）。不装的话启动预检直接拒绝启动并说明原因，
 # 企微 / Slack 文本入口一条都不受影响 —— 所以**故意不进上面的必需项**。

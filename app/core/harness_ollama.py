@@ -49,6 +49,7 @@ class OllamaRunner(EdgeRunner):
                  persona_fn=None, tools=None, memory_fn=None, remember_fn=None,
                  web_fn=None, rag_fn=None, vision_fn=None,
                  image_fn=None, image_max_per_turn=2,
+                 clock_fn=None, clock_context_fn=None,
                  hard_rules=None,
                  mqtt_user="", mqtt_password="",
                  mqtt_ca="", mqtt_cert="", mqtt_key=""):
@@ -60,6 +61,7 @@ class OllamaRunner(EdgeRunner):
             remember_fn=remember_fn, web_fn=web_fn, rag_fn=rag_fn,
             vision_fn=vision_fn, image_fn=image_fn,
             image_max_per_turn=image_max_per_turn, hard_rules=hard_rules,
+            clock_fn=clock_fn, clock_context_fn=clock_context_fn,
             mqtt_user=mqtt_user, mqtt_password=mqtt_password,
             mqtt_ca=mqtt_ca, mqtt_cert=mqtt_cert, mqtt_key=mqtt_key)
         self.base_url = base_url.rstrip("/")
@@ -77,6 +79,8 @@ class OllamaRunner(EdgeRunner):
             vision_fn=self._vision_fn,
             image_fn=self._image_fn,
             image_max_per_turn=self._image_max_per_turn,
+            clock_fn=self._clock_fn,
+            clock_context_fn=self._clock_context_fn,
             hard_rules=(self.hard_rules if self._dynamic_rules else None),
             mqtt_user=self.mqtt_user, mqtt_password=self.mqtt_password,
             mqtt_ca=self.mqtt_ca, mqtt_cert=self.mqtt_cert,
@@ -89,14 +93,14 @@ class OllamaRunner(EdgeRunner):
 
     def _build_messages(self, history, retry=False, summary="",
                         device_retry=False, remember_retry=False,
-                        vision_retry=False):
+                        vision_retry=False, clock_retry=False):
         """组装发给 Ollama 的 messages（**副本**，不改历史）。
 
         · 最后一条 user 消息尾部附 Qwen3 软开关 `/no_think`（模型层非思考模式；
           `think:false` 之外多一道保险；只加在请求副本里，不进历史）。
         · `retry=True` 时在系统提示后追加一句收紧指令（截断重试那一轮）；
-          `device_retry=True` / `remember_retry=True` / `vision_retry=True`
-          时追加对应的强制重试提示。
+          `device_retry=True` / `remember_retry=True` / `vision_retry=True` /
+          `clock_retry=True` 时追加对应的强制重试提示。
         · `summary` 非空时把它附在 system prompt 尾部（滚动摘要）。
         · 长期记忆：按最后一条 user 消息做关键词 top-k 检索后附在 system prompt。
         """
@@ -106,7 +110,8 @@ class OllamaRunner(EdgeRunner):
                      retry, summary, memory=memory,
                      device_retry=device_retry,
                      remember_retry=remember_retry,
-                     vision_retry=vision_retry)}]
+                     vision_retry=vision_retry,
+                     clock_retry=clock_retry)}]
         for m in history:
             role = m.get("role")
             if role == "assistant":
@@ -134,12 +139,16 @@ class OllamaRunner(EdgeRunner):
                 msgs.append({"role": role,
                              "content": m.get("content") or ""})
         note = self._memory_user_note(memory)
+        clock_note = self._clock_note()
         retry_note = (self._remember_retry_user_note(remember_retry)
-                      + self._vision_retry_user_note(vision_retry))
+                      + self._vision_retry_user_note(vision_retry)
+                      + self._clock_retry_user_note(clock_retry))
         for i in range(len(msgs) - 1, -1, -1):
             if msgs[i].get("role") == "user" and isinstance(msgs[i].get("content"), str):
                 if note:
                     msgs[i]["content"] = msgs[i]["content"] + note
+                if clock_note:
+                    msgs[i]["content"] = msgs[i]["content"] + clock_note
                 if retry_note:
                     msgs[i]["content"] = msgs[i]["content"] + retry_note
                 if "/no_think" not in msgs[i]["content"]:

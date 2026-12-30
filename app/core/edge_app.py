@@ -25,6 +25,7 @@ from core.agent_persona import PersonaManager
 from core.agent_runner import EdgeAgentRunner
 from core.agent_vision import vision_manager_from_env, web_uploads_dir
 from core.agent_image import image_manager_from_env
+from core.agent_clock import clock_service_from_env
 from core.ragbox_memory import ragbox_service_from_env
 from core.harness_edge import device_control_enabled
 from core.web_search import search_service_from_env
@@ -42,6 +43,7 @@ class EdgeApp:
     vision_service: object
     image_service: object
     runner: EdgeAgentRunner
+    clock_service: object = None
 
 
 def build_edge_agent(get, get_int, get_bool=None, env=None, root=None,
@@ -93,6 +95,8 @@ def build_edge_agent(get, get_int, get_bool=None, env=None, root=None,
     image_service = image_manager_from_env(
         get, get_int, get_bool, env=env, root=root,
         fallback_cloud=model_manager.get("cloud"))
+    clock_service = clock_service_from_env(
+        get, get_int, get_bool, env=env, root=root, log_fn=log_fn)
 
     def _mqtt_path(key):
         v = (get(key, "") or "").strip()
@@ -121,6 +125,7 @@ def build_edge_agent(get, get_int, get_bool=None, env=None, root=None,
         ragbox_service=ragbox_service,
         vision_service=vision_service,
         image_service=image_service,
+        clock_service=clock_service,
         device_enabled=device_enabled,
         mqtt_host=get("CC_MQTT_HOST", "127.0.0.1"),
         mqtt_port=get_int("CC_MQTT_PORT", 1883),
@@ -138,4 +143,5 @@ def build_edge_agent(get, get_int, get_bool=None, env=None, root=None,
                    web_service=web_service,
                    ragbox_service=ragbox_service,
                    vision_service=vision_service,
-                   image_service=image_service, runner=runner)
+                   image_service=image_service, runner=runner,
+                   clock_service=clock_service)

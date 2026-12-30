@@ -98,6 +98,12 @@ CC_OLLAMA_NUM_PREDICT=512
 # CC_IMAGE_GEN_MAX_PER_TURN=2
 # CC_IMAGE_GEN_KEEP=100
 
+# 时钟感知（默认开启；每轮在最新用户消息尾部附加分钟级当前时间；安卓端自动可用
+# 闹钟/计时器工具，Windows 端只有时间感知；联网校准仅在模型按需请求时发起）
+# CC_CLOCK=1
+# CC_TIME_NTP_HOST=ntp.aliyun.com
+# CC_TIME_HTTP_URL=https://www.baidu.com/
+
 # 云端副线参考（OpenAI 兼容）：智谱 https://open.bigmodel.cn/api/paas/v4 + glm-4-flash；
 # 百炼 API 地址每人不同（请从百炼控制台复制专属地址，形如 https://ws-xxxx.cn-beijing.maas.aliyuncs.com/compatible-mode/v1）+ qwen；混元 Lite 已停服。
 

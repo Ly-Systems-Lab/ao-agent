@@ -1,7 +1,7 @@
 {
-  "versionCode": 34,
-  "versionName": "0.2.22",
-  "downloadUrl": "https://github.com/Ly-Systems-Lab/ao-agent/releases/download/mobile-0.2.22/ao-agent-0.2.22.apk",
-  "mirrorUrl": "https://gitee.com/LY115LY/ao-agent/releases/download/mobile-0.2.22/ao-agent-0.2.22.apk",
-  "notes": "新增可选图像生成工具（默认关闭，独立云端图像模型，支持识图后按风格再画）；生成图片可点按查看大图并保存到相册；配置页新增图像生成分组并修正阿里云百炼地址说明；优化图像生成配置文案；覆盖安装会保留本机数据。"
+  "versionCode": 40,
+  "versionName": "0.2.28",
+  "downloadUrl": "https://github.com/Ly-Systems-Lab/ao-agent/releases/download/mobile-0.2.28/ao-agent-0.2.28.apk",
+  "mirrorUrl": "https://gitee.com/LY115LY/ao-agent/releases/download/mobile-0.2.28/ao-agent-0.2.28.apk",
+  "notes": "新增时钟感知与安卓闹钟 / 计时器：每轮自动感知当前时间，支持系统时钟设定闹钟与计时器，关闭闹钟会打开系统时钟界面由你手动关闭；联网搜索可在模型不确定或需要分析时主动查证；覆盖安装会保留本机数据。"
 }

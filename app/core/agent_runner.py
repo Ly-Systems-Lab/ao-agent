@@ -44,7 +44,7 @@ class EdgeAgentRunner:
                  mqtt_ack_timeout=30, timeout=600, shared=None, env=None,
                  persona_manager=None, memory_manager=None, web_service=None,
                  ragbox_service=None, vision_service=None, image_service=None,
-                 device_enabled=True,
+                 clock_service=None, device_enabled=True,
                  mqtt_user="", mqtt_password="", mqtt_ca="",
                  mqtt_cert="", mqtt_key=""):
         self.manager = manager
@@ -60,6 +60,8 @@ class EdgeAgentRunner:
         self.vision_service = vision_service
         # 图像生成层：None = 未启用（不暴露 generate_image）；ImageManager
         self.image_service = image_service
+        # 时钟层：默认开启（ClockService）；None = 时钟能力关闭
+        self.clock_service = clock_service
         # 设备控制：生产装配（build_edge_agent）按配置显式传入；默认关闭。
         # 直接构造本类（测试 / 旧调用）默认沿用旧行为（True）。
         self.device_enabled = bool(device_enabled)
@@ -114,6 +116,7 @@ class EdgeAgentRunner:
             ragbox_service=self.ragbox_service,
             vision_service=self.vision_service,
             image_service=self.image_service,
+            clock_service=self.clock_service,
             device_enabled=self.device_enabled,
             mqtt_user=self.mqtt_user, mqtt_password=self.mqtt_password,
             mqtt_ca=self.mqtt_ca, mqtt_cert=self.mqtt_cert,
@@ -134,6 +137,11 @@ class EdgeAgentRunner:
             names.append("look_at_image")
         if self.image_service is not None:
             names.append("generate_image")
+        if self.clock_service is not None:
+            try:
+                names.extend(self.clock_service.enabled_tool_names())
+            except Exception:                      # noqa: BLE001
+                pass
         return names
 
     def live_model(self):
@@ -192,7 +200,7 @@ class EdgeAgentRunner:
             stream_events=False,
             interrupt=True,
             resume=True,
-            why_approval="AO Agent 工具集固定（仅设备控制/长期记忆/联网搜索/外置记忆/视觉识图/图像生成），无 shell/文件，无 HITL 审批循环",
+            why_approval="AO Agent 工具集固定（仅设备控制/长期记忆/联网搜索/外置记忆/视觉识图/图像生成/时钟与安卓闹钟），无 shell/文件，无 HITL 审批循环",
             why_token="AO Agent 无执行端令牌拦截点",
             why_action_log="AO Agent 无逐动作证据流",
         )
@@ -210,6 +218,7 @@ class EdgeAgentRunner:
         persona_fn = (self.persona_manager.current_prompt
                       if self.persona_manager is not None else None)
         memory_fn = remember_fn = web_fn = rag_fn = vision_fn = image_fn = None
+        clock_fn = clock_context_fn = None
         extra_tools = []
         if self.memory_manager is not None:
             memory_fn = self.memory_manager.recall_text
@@ -227,15 +236,24 @@ class EdgeAgentRunner:
         if self.image_service is not None:
             image_fn = self.image_service.run_tool
             extra_tools.extend(IMAGE_TOOLS)
+        clock_alarm_enabled = False
+        if self.clock_service is not None:
+            clock_fn = self.clock_service.run_tool
+            clock_context_fn = self.clock_service.context_text
+            extra_tools.extend(self.clock_service.tool_defs())
+            clock_alarm_enabled = bool(
+                getattr(self.clock_service, "alarm_enabled", False))
         base_tools = list(TOOLS) if self.device_enabled else []
         tools = base_tools + extra_tools
-        # 没有启用的能力段（设备 / 搜索 / 外置记忆）不写进系统提示词，
+        # 没有启用的能力段（设备 / 搜索 / 外置记忆 / 闹钟）不写进系统提示词，
         # 避免模型自称拥有未配置的工具或写死具体设备名。
         hard_rules = build_hard_rules(
             device_enabled=self.device_enabled,
             remember_enabled=self.memory_manager is not None,
             web_enabled=self.web_service is not None,
-            ragbox_enabled=self.ragbox_service is not None)
+            ragbox_enabled=self.ragbox_service is not None,
+            clock_enabled=self.clock_service is not None,
+            alarm_enabled=clock_alarm_enabled)
         common = dict(
             mqtt_host=self.mqtt_host, mqtt_port=self.mqtt_port,
             num_ctx=profile.num_ctx, num_predict=profile.num_predict,
@@ -245,6 +263,7 @@ class EdgeAgentRunner:
             memory_fn=memory_fn, remember_fn=remember_fn, web_fn=web_fn,
             rag_fn=rag_fn, vision_fn=vision_fn, image_fn=image_fn,
             image_max_per_turn=getattr(self.image_service, "max_per_turn", 2),
+            clock_fn=clock_fn, clock_context_fn=clock_context_fn,
             mqtt_user=self.mqtt_user, mqtt_password=self.mqtt_password,
             mqtt_ca=self.mqtt_ca, mqtt_cert=self.mqtt_cert,
             mqtt_key=self.mqtt_key)

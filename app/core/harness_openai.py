@@ -133,6 +133,7 @@ class OpenAiRunner(EdgeRunner):
                  persona_fn=None, tools=None, memory_fn=None, remember_fn=None,
                  web_fn=None, rag_fn=None, vision_fn=None,
                  image_fn=None, image_max_per_turn=2,
+                 clock_fn=None, clock_context_fn=None,
                  hard_rules=None,
                  mqtt_user="", mqtt_password="",
                  mqtt_ca="", mqtt_cert="", mqtt_key=""):
@@ -144,6 +145,7 @@ class OpenAiRunner(EdgeRunner):
             remember_fn=remember_fn, web_fn=web_fn, rag_fn=rag_fn,
             vision_fn=vision_fn, image_fn=image_fn,
             image_max_per_turn=image_max_per_turn, hard_rules=hard_rules,
+            clock_fn=clock_fn, clock_context_fn=clock_context_fn,
             mqtt_user=mqtt_user, mqtt_password=mqtt_password,
             mqtt_ca=mqtt_ca, mqtt_cert=mqtt_cert, mqtt_key=mqtt_key)
         self.base_url = normalize_base_url(base_url)
@@ -164,6 +166,8 @@ class OpenAiRunner(EdgeRunner):
             vision_fn=self._vision_fn,
             image_fn=self._image_fn,
             image_max_per_turn=self._image_max_per_turn,
+            clock_fn=self._clock_fn,
+            clock_context_fn=self._clock_context_fn,
             hard_rules=(self.hard_rules if self._dynamic_rules else None),
             mqtt_user=self.mqtt_user, mqtt_password=self.mqtt_password,
             mqtt_ca=self.mqtt_ca, mqtt_cert=self.mqtt_cert,
@@ -176,7 +180,7 @@ class OpenAiRunner(EdgeRunner):
 
     def _build_messages(self, history, retry=False, summary="",
                         device_retry=False, remember_retry=False,
-                        vision_retry=False):
+                        vision_retry=False, clock_retry=False):
         """把规范历史编成 OpenAI chat/completions 的 messages（副本）。"""
         memory = self._memory_text_for(history)
         msgs = [{"role": "system",
@@ -184,7 +188,8 @@ class OpenAiRunner(EdgeRunner):
                      retry, summary, memory=memory,
                      device_retry=device_retry,
                      remember_retry=remember_retry,
-                     vision_retry=vision_retry)}]
+                     vision_retry=vision_retry,
+                     clock_retry=clock_retry)}]
         pending_ids = []
         seq = 0
         orphan = 0
@@ -237,14 +242,18 @@ class OpenAiRunner(EdgeRunner):
             else:
                 msgs.append({"role": role, "content": m.get("content") or ""})
         note = self._memory_user_note(memory)
+        clock_note = self._clock_note()
         retry_note = (self._remember_retry_user_note(remember_retry)
-                      + self._vision_retry_user_note(vision_retry))
-        if note or retry_note:
+                      + self._vision_retry_user_note(vision_retry)
+                      + self._clock_retry_user_note(clock_retry))
+        if note or clock_note or retry_note:
             for i in range(len(msgs) - 1, -1, -1):
                 if (msgs[i].get("role") == "user"
                         and isinstance(msgs[i].get("content"), str)):
                     if note:
                         msgs[i]["content"] = msgs[i]["content"] + note
+                    if clock_note:
+                        msgs[i]["content"] = msgs[i]["content"] + clock_note
                     if retry_note:
                         msgs[i]["content"] = msgs[i]["content"] + retry_note
                     break

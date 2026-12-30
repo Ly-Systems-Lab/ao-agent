@@ -127,6 +127,12 @@ def _active_tools(edge):
         tools.append("look_at_image")
     if getattr(edge, "image_service", None) is not None:
         tools.append("generate_image")
+    cs = getattr(edge, "clock_service", None)
+    if cs is not None:
+        try:
+            tools.extend(cs.enabled_tool_names())
+        except Exception:                          # noqa: BLE001
+            pass
     return tools
 
 
@@ -1121,6 +1127,13 @@ class WebRuntime:
                 })
             except Exception as e:                 # noqa: BLE001
                 image_info["error"] = f"{type(e).__name__}: {e}"
+        cs = getattr(edge, "clock_service", None)
+        clock_info = {"enabled": cs is not None}
+        if cs is not None:
+            try:
+                clock_info = cs.status()
+            except Exception as e:                 # noqa: BLE001
+                clock_info["error"] = f"{type(e).__name__}: {e}"
         tools = _active_tools(edge)
         with self._notice_lock:
             notices = list(self._notices[-60:])
@@ -1138,6 +1151,7 @@ class WebRuntime:
             "tools": tools,
             "vision": vision,
             "image": image_info,
+            "clock": clock_info,
             "web_search": ({"enabled": True,
                             "provider": ws.provider_name}
                            if ws is not None else {"enabled": False}),
