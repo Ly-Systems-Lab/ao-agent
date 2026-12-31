@@ -1,7 +1,7 @@
 {
-  "versionCode": 40,
-  "versionName": "0.2.28",
-  "downloadUrl": "https://github.com/Ly-Systems-Lab/ao-agent/releases/download/mobile-0.2.28/ao-agent-0.2.28.apk",
-  "mirrorUrl": "https://gitee.com/LY115LY/ao-agent/releases/download/mobile-0.2.28/ao-agent-0.2.28.apk",
-  "notes": "新增时钟感知与安卓闹钟 / 计时器：每轮自动感知当前时间，支持系统时钟设定闹钟与计时器，关闭闹钟会打开系统时钟界面由你手动关闭；联网搜索可在模型不确定或需要分析时主动查证；覆盖安装会保留本机数据。"
+  "versionCode": 41,
+  "versionName": "0.2.29",
+  "downloadUrl": "https://github.com/Ly-Systems-Lab/ao-agent/releases/download/mobile-0.2.29/ao-agent-0.2.29.apk",
+  "mirrorUrl": "https://gitee.com/LY115LY/ao-agent/releases/download/mobile-0.2.29/ao-agent-0.2.29.apk",
+  "notes": "新增设备控制直连 HTTP（独立于 MQTT 的第二条路）：在配置页「设备控制 · 直连 HTTP」填写设备地址与访问 Token 并打开开关即可直连局域网设备；覆盖安装会保留本机数据。"
 }

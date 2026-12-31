@@ -9,7 +9,7 @@ AO Agent 是一个独立、本地优先的「聊天 + 工具调用」AI 伙伴�
 
 - `app/cli.py` —— 轻量终端 CLI（REPL / `-p` 单次 / Ctrl+C 中断）
 - `app/bridge.py` —— 企微 / 飞书 / Slack 入口
-- `app/core/harness_edge.py` —— 公共 `EdgeRunner`、设备控制白名单与护栏、MQTT（含 TLS；协议不绑定具体设备，内置三台为参考实现）
+- `app/core/harness_edge.py` / `device_http.py` —— 公共 `EdgeRunner`、设备控制白名单与护栏、MQTT（含 TLS）与直连 HTTP 第二传输（协议不绑定具体设备，内置三台为参考实现）
 - `app/core/harness_ollama.py` / `harness_openai.py` —— 两套协议适配
 - `app/core/agent_models.py` / `agent_persona.py` / `agent_memory.py` / `web_search.py` / `ragbox_memory.py` / `agent_vision.py` / `agent_image.py` / `agent_clock.py` / `context_budget.py` / `agent_runner.py` —— v2 各层
 - `tools/test_*.py` —— 离线测试套件；`tools/check_layers.py` —— 分层边界检查

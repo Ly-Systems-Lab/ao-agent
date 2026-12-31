@@ -122,6 +122,16 @@ CC_MQTT_ACK_TIMEOUT=30
 # CC_MQTT_CERT=C:/path/to/client.crt
 # CC_MQTT_KEY=C:/path/to/client.key
 
+# ---------- 设备控制 · 直连 HTTP（第二传输，默认关闭；同一受信局域网、明文 HTTP + Bearer Token）----------
+# 与 MQTT 开关同时打开时 HTTP 优先（p4 → 直连 HTTP，其余设备 → MQTT）；HTTP 失败不回落 MQTT。
+# CC_HTTP_CONTROL=0
+# 设备地址：只填 IP / 主机名时默认补 http:// 与 :8080
+# CC_HTTP_URL=http://192.0.2.10:8080
+# 访问 Token 只放 .env，不进仓库/日志（可见 ASCII，1~63 位）
+# CC_HTTP_TOKEN=
+# 等待设备回执超时（秒，建议 ≥ 6）
+# CC_HTTP_ACK_TIMEOUT=10
+
 # ---------- 运行 ----------
 # 【自己填】按实际目录填写（Windows 示例；Linux 如 /home/pi/ao-agent）
 CC_CWD=C:\work\agent-workspace
