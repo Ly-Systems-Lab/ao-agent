@@ -93,19 +93,19 @@
 <p align="center"><sub>Web 控制台：云端 1M 上下文模型 · 看图识图 · 模型断连时的一句「啊噢！…」 · 终端 CLI：本地模型、长期记忆与设备控制护栏</sub></p>
 
 <p align="center">
-  <img src="assets/showcase/b02-mobile-web.jpg" alt="手机端 Web 控制台：对话 / 状态 / 配置三页" width="100%">
+  <img src="assets/showcase/b05-mobile-web.jpg" alt="手机端 Web 控制台 v2.8.2：看图生成结果、安卓闹钟、运行状态与直连 HTTP 配置" width="100%">
 </p>
-<p align="center"><sub>手机端 Web 控制台：对话 / 状态 / 配置 —— 云端模型 1M 上下文、自定义人格、长期记忆与工具一览</sub></p>
-
-<p align="center">
-  <img src="assets/showcase/b03-ragbox.jpg" alt="本地模型经 RAGBox 外置记忆检索作答：RAGBox 透明检索记录与手机端回答" width="100%">
-</p>
-<p align="center"><sub>外置记忆（RAGBox）：左为同一 <code>trace_id</code> 的透明检索记录（分块、挑选 / 重排、语料原文，可急停）；右为手机端比特结合语料原文给出的带日志引用回答</sub></p>
+<p align="center"><sub>手机端 Web 控制台（v2.8.2）：对话查看生成的图片 · 安卓闹钟（经系统时钟登记并带回执）· 运行状态（模型 / 人格 / 长期记忆与工具一览）· 配置页（设备控制 · 直连 HTTP 等）</sub></p>
 
 <p align="center">
   <img src="assets/showcase/b04-mobile-entries.jpg" alt="移动端三个入口：飞书（人格与记忆）/ Web（公式渲染）/ 企业微信（设备控制）" width="100%">
 </p>
 <p align="center"><sub>移动端三个入口：飞书（人格与长期记忆）· Web 控制台（KaTeX 数学公式渲染）· 企业微信（设备控制：模糊「小车」先反问，确认后执行前进 / 转圈）</sub></p>
+
+<p align="center">
+  <img src="assets/showcase/b03-ragbox.jpg" alt="本地模型经 RAGBox 外置记忆检索作答：RAGBox 透明检索记录与手机端回答" width="100%">
+</p>
+<p align="center"><sub>外置记忆（RAGBox）：左为同一 <code>trace_id</code> 的透明检索记录（分块、挑选 / 重排、语料原文，可急停）；右为手机端比特结合语料原文给出的带日志引用回答</sub></p>
 
 ---
 
