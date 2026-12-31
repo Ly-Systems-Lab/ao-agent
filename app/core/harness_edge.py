@@ -51,6 +51,7 @@ from core.agent_clock import (
 from core.context_budget import (
     compute_budget, est_tokens, msg_tokens, tool_schema_tokens, truncate_tokens,
 )
+from core.device_http import HttpDeviceClient, DeviceHttpError
 from core.harness_caps import HarnessCaps
 
 # —— 系统提示词装配（v2 固定顺序）——
@@ -869,7 +870,9 @@ class EdgeRunner:
                  image_fn=None, image_max_per_turn=2,
                  clock_fn=None, clock_context_fn=None,
                  mqtt_user="", mqtt_password="",
-                 mqtt_ca="", mqtt_cert="", mqtt_key=""):
+                 mqtt_ca="", mqtt_cert="", mqtt_key="",
+                 mqtt_device_enabled=None, http_device_enabled=False,
+                 http_url="", http_token="", http_ack_timeout=10):
         self.model = model
         self.mqtt_host = mqtt_host
         self.mqtt_port = int(mqtt_port)
@@ -883,6 +886,19 @@ class EdgeRunner:
         self.mqtt_ca = (mqtt_ca or "").strip()
         self.mqtt_cert = (mqtt_cert or "").strip()
         self.mqtt_key = (mqtt_key or "").strip()
+        # 设备控制的传输开关（Web 配置页两块并列开关，默认都对应各自总开关）：
+        # · mqtt_device_enabled=None 表示旧调用（直接 new 本类 / 测试）按 MQTT 走；
+        # · http_device_enabled 是直连 HTTP 开关（CC_HTTP_CONTROL）；
+        # · 两个都开时 `_device_transport()` 走 HTTP 优先（p4 → http，其余 → mqtt）。
+        self.mqtt_device_enabled = (True if mqtt_device_enabled is None
+                                    else bool(mqtt_device_enabled))
+        self.http_device_enabled = bool(http_device_enabled)
+        self.http_url = (http_url or "").strip()
+        self.http_token = (http_token or "").strip()
+        try:
+            self.http_ack_timeout = max(1, int(http_ack_timeout))
+        except (TypeError, ValueError):
+            self.http_ack_timeout = 10
         self.tools = tools if tools is not None else TOOLS
         # 设备控制工具是否真的在工具集里：没启用时，设备护栏/指代拦截/报错措辞
         # 一并关闭（手机等没有配置 MQTT 的端侧不会出现任何设备名或 device_control）。
@@ -2103,27 +2119,63 @@ class EdgeRunner:
             if cmd != "spin" and direction not in (None, ""):
                 return {"ok": False, "error": "direction 只用于 balance 的 spin"}
 
-        payload = {"v": 1, "id": f"{self.name}-{uuid.uuid4().hex[:12]}", "cmd": cmd}
+        payload = {"v": 1, "id": f"bit-{uuid.uuid4().hex[:12]}", "cmd": cmd}
         if arg:
             payload["arg"] = arg
         if direction:
             payload["direction"] = direction
-        cmd_topic, ack_topic = DEVICE_TOPICS[device]
-        log.info("[%s] device_control → device=%s topic=%s %s", self.name,
-                 device, cmd_topic, json.dumps(payload, ensure_ascii=False))
+        transport = self._device_transport(device)
         timeout = self.mqtt_ack_timeout
         if device == "car" and cmd == "showoff":
             # 露一手约 30 秒，给足等待回执预算（设备动作是异步完成的）
             timeout = max(timeout, 60)
-        try:
-            ack = self._mqtt_publish_ack(payload, timeout=timeout, device=device)
-        except EdgeMqttError as e:
-            return {"ok": False, "error": str(e)}
+        if transport == "http":
+            # 直连 HTTP：失败不回落 MQTT（两侧都别重复执行同一条命令）
+            http_timeout = self.http_ack_timeout
+            if device == "car" and cmd == "showoff":
+                http_timeout = max(http_timeout, 60)
+            log.info("[%s] device_control → device=%s transport=http url=%s %s",
+                     self.name, device, self.http_url,
+                     json.dumps(payload, ensure_ascii=False))
+            try:
+                ack = self._http_publish_ack(payload, timeout=http_timeout)
+            except DeviceHttpError as e:
+                return {"ok": False, "error": str(e)}
+        else:
+            cmd_topic, ack_topic = DEVICE_TOPICS[device]
+            log.info("[%s] device_control → device=%s topic=%s %s", self.name,
+                     device, cmd_topic, json.dumps(payload, ensure_ascii=False))
+            try:
+                ack = self._mqtt_publish_ack(payload, timeout=timeout, device=device)
+            except EdgeMqttError as e:
+                return {"ok": False, "error": str(e)}
         if ack is None:
             if self._is_stopped():
                 return {"ok": False, "error": "已停止（/stop）"}
             return {"ok": False, "error": f"{timeout} 秒内没收到设备 ack"}
         return {"ok": bool(ack.get("ok")), "ack": ack}
+
+    def _device_transport(self, device):
+        """选择 device_control 的传输（MQTT / 直连 HTTP 两个开关，HTTP 优先）。
+
+        · 只开 MQTT → mqtt；
+        · 只开 HTTP → http（发到配置的直连端点）；
+        · 两个都开 → 能走直连 HTTP 的参考设备（p4）走 http，其余（car/balance）走 mqtt；
+        · 两条都不开时工具本来就不会暴露，兜底返回 mqtt。
+        """
+        if self.http_device_enabled and self.mqtt_device_enabled:
+            return "http" if device == "p4" else "mqtt"
+        if self.http_device_enabled:
+            return "http"
+        return "mqtt"
+
+    def _http_publish_ack(self, payload, timeout=None):
+        """直连 HTTP 发送一条命令并等终态回执；失败抛 DeviceHttpError。"""
+        client = HttpDeviceClient(
+            base_url=self.http_url, token=self.http_token,
+            timeout=self.http_ack_timeout if timeout is None else timeout)
+        return client.send_command(
+            payload, timeout=timeout, stop_fn=self._is_stopped)
 
     def _mqtt_publish_ack(self, payload, timeout=None, device="p4"):
         """发布到对应设备命令主题，等待匹配 id 的 ack。

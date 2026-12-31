@@ -46,7 +46,9 @@ class EdgeAgentRunner:
                  ragbox_service=None, vision_service=None, image_service=None,
                  clock_service=None, device_enabled=True,
                  mqtt_user="", mqtt_password="", mqtt_ca="",
-                 mqtt_cert="", mqtt_key=""):
+                 mqtt_cert="", mqtt_key="",
+                 mqtt_device_enabled=None, http_device_enabled=False,
+                 http_url="", http_token="", http_ack_timeout=10):
         self.manager = manager
         # 人格层（v2 第二层）：Agent 级单真源；None = 只用内置默认人格（测试/旧调用）
         self.persona_manager = persona_manager
@@ -73,6 +75,16 @@ class EdgeAgentRunner:
         self.mqtt_ca = (mqtt_ca or "").strip()
         self.mqtt_cert = (mqtt_cert or "").strip()
         self.mqtt_key = (mqtt_key or "").strip()
+        # 设备控制的传输开关（MQTT / 直连 HTTP 两块并列开关，默认各自由配置决定）
+        self.mqtt_device_enabled = (True if mqtt_device_enabled is None
+                                    else bool(mqtt_device_enabled))
+        self.http_device_enabled = bool(http_device_enabled)
+        self.http_url = (http_url or "").strip()
+        self.http_token = (http_token or "").strip()
+        try:
+            self.http_ack_timeout = max(1, int(http_ack_timeout))
+        except (TypeError, ValueError):
+            self.http_ack_timeout = 10
         self.timeout = timeout
         self._shared = shared if shared is not None else new_shared()
         self._env = env if env is not None else {}
@@ -120,7 +132,11 @@ class EdgeAgentRunner:
             device_enabled=self.device_enabled,
             mqtt_user=self.mqtt_user, mqtt_password=self.mqtt_password,
             mqtt_ca=self.mqtt_ca, mqtt_cert=self.mqtt_cert,
-            mqtt_key=self.mqtt_key)
+            mqtt_key=self.mqtt_key,
+            mqtt_device_enabled=self.mqtt_device_enabled,
+            http_device_enabled=self.http_device_enabled,
+            http_url=self.http_url, http_token=self.http_token,
+            http_ack_timeout=self.http_ack_timeout)
 
     def enabled_tool_names(self):
         """当前真正会暴露给模型的工具名（与 `_build_inner` 保持同一口径）。"""
@@ -266,7 +282,11 @@ class EdgeAgentRunner:
             clock_fn=clock_fn, clock_context_fn=clock_context_fn,
             mqtt_user=self.mqtt_user, mqtt_password=self.mqtt_password,
             mqtt_ca=self.mqtt_ca, mqtt_cert=self.mqtt_cert,
-            mqtt_key=self.mqtt_key)
+            mqtt_key=self.mqtt_key,
+            mqtt_device_enabled=self.mqtt_device_enabled,
+            http_device_enabled=self.http_device_enabled,
+            http_url=self.http_url, http_token=self.http_token,
+            http_ack_timeout=self.http_ack_timeout)
         if profile.harness == "ollama":
             return OllamaRunner(
                 model=profile.model or "qwen3:4b",

@@ -136,7 +136,9 @@ class OpenAiRunner(EdgeRunner):
                  clock_fn=None, clock_context_fn=None,
                  hard_rules=None,
                  mqtt_user="", mqtt_password="",
-                 mqtt_ca="", mqtt_cert="", mqtt_key=""):
+                 mqtt_ca="", mqtt_cert="", mqtt_key="",
+                 mqtt_device_enabled=None, http_device_enabled=False,
+                 http_url="", http_token="", http_ack_timeout=10):
         super().__init__(
             model=model, mqtt_host=mqtt_host, mqtt_port=mqtt_port,
             num_ctx=num_ctx, num_predict=num_predict, timeout=timeout,
@@ -147,7 +149,10 @@ class OpenAiRunner(EdgeRunner):
             image_max_per_turn=image_max_per_turn, hard_rules=hard_rules,
             clock_fn=clock_fn, clock_context_fn=clock_context_fn,
             mqtt_user=mqtt_user, mqtt_password=mqtt_password,
-            mqtt_ca=mqtt_ca, mqtt_cert=mqtt_cert, mqtt_key=mqtt_key)
+            mqtt_ca=mqtt_ca, mqtt_cert=mqtt_cert, mqtt_key=mqtt_key,
+            mqtt_device_enabled=mqtt_device_enabled,
+            http_device_enabled=http_device_enabled, http_url=http_url,
+            http_token=http_token, http_ack_timeout=http_ack_timeout)
         self.base_url = normalize_base_url(base_url)
         self.api_key = api_key or ""
         self.api_key_env_name = api_key_env_name or "CC_CLOUD_API_KEY"
@@ -171,7 +176,11 @@ class OpenAiRunner(EdgeRunner):
             hard_rules=(self.hard_rules if self._dynamic_rules else None),
             mqtt_user=self.mqtt_user, mqtt_password=self.mqtt_password,
             mqtt_ca=self.mqtt_ca, mqtt_cert=self.mqtt_cert,
-            mqtt_key=self.mqtt_key)
+            mqtt_key=self.mqtt_key,
+            mqtt_device_enabled=self.mqtt_device_enabled,
+            http_device_enabled=self.http_device_enabled,
+            http_url=self.http_url, http_token=self.http_token,
+            http_ack_timeout=self.http_ack_timeout)
 
     def live_model(self):
         return self.model or "(未配置模型)"

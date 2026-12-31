@@ -8,7 +8,8 @@ Ollama 主线 + 云端 OpenAI 兼容副线）、人格、长期记忆、联网�
 `EdgeAgentRunner`（工具：长期记忆 remember + 可选联网搜索 web_search/web_fetch
 + 可选外置记忆 ragbox_locate/ragbox_chunk + 视觉识图 look_at_image
 + 时间工具 get_current_time（安卓端另有 set_alarm/set_timer/cancel_alarm）；
-设备控制 device_control 需配置并开启 CC_DEVICE_CONTROL 后才启用）。
+设备控制 device_control 需配置并开启 CC_DEVICE_CONTROL（MQTT）或
+CC_HTTP_CONTROL（直连 HTTP）后才启用）。
 原生能力随时可被 AO 控制面接上（桥的 `/model` `/persona` `/memory` `/vision` 与这里
 调用的是同一套 manager.command）。
 
@@ -67,7 +68,8 @@ AO Agent 轻量 CLI · 原生命令
 + look_at_image（视觉识图，默认启用；CC_VISION=0 可关闭）
 + generate_image（图像生成，默认关闭；开启 CC_IMAGE_GEN 并配置图像模型后启用）
 + get_current_time（时钟感知，默认开启；安卓端另有 set_alarm / set_timer / cancel_alarm）
-+ device_control（设备控制，默认关闭；配置 MQTT 并开启 CC_DEVICE_CONTROL 后启用）。"""
++ device_control（设备控制，默认关闭；配置 MQTT 并开启 CC_DEVICE_CONTROL，
+  或配置直连 HTTP 并开启 CC_HTTP_CONTROL 后启用）。"""
 
 
 def _new_session_id():
@@ -218,16 +220,24 @@ class CliSession:
                 except Exception:              # noqa: BLE001
                     pass
         if getattr(r, "device_enabled", True):
-            tls_on = bool(getattr(r, "mqtt_ca", "") or getattr(r, "mqtt_cert", "")
-                          or getattr(r, "mqtt_key", ""))
-            sec = "TLS 双向证书" if tls_on else "明文"
-            if getattr(r, "mqtt_user", ""):
-                sec += f" · 用户 {r.mqtt_user}"
-            bus_line = (f"设备控制：已启用 · MQTT {getattr(r, 'mqtt_host', '?')}:"
-                        f"{getattr(r, 'mqtt_port', '?')}（{sec}，"
-                        f"ack 超时 {getattr(r, 'mqtt_ack_timeout', '?')}s）")
+            parts = []
+            if bool(getattr(r, "mqtt_device_enabled", True)):
+                tls_on = bool(getattr(r, "mqtt_ca", "") or getattr(r, "mqtt_cert", "")
+                              or getattr(r, "mqtt_key", ""))
+                sec = "TLS 双向证书" if tls_on else "明文"
+                if getattr(r, "mqtt_user", ""):
+                    sec += f" · 用户 {r.mqtt_user}"
+                parts.append(
+                    f"MQTT {getattr(r, 'mqtt_host', '?')}:{getattr(r, 'mqtt_port', '?')}"
+                    f"（{sec}，ack 超时 {getattr(r, 'mqtt_ack_timeout', '?')}s）")
+            if bool(getattr(r, "http_device_enabled", False)):
+                parts.append(
+                    f"直连 HTTP {getattr(r, 'http_url', '') or '（未配置地址）'}"
+                    f"（ack 超时 {getattr(r, 'http_ack_timeout', '?')}s）")
+            bus_line = "设备控制：已启用 · " + " + ".join(parts or ["（无可用传输）"])
         else:
-            bus_line = "设备控制：未启用（默认关闭；需配置 MQTT 并开启 CC_DEVICE_CONTROL）"
+            bus_line = ("设备控制：未启用（默认关闭；需配置 MQTT 或直连 HTTP "
+                        "并开启对应开关）")
         return "\n".join([
             model_line, usage_line, persona_line, memory_line, web_line,
             rag_line, vision_line, image_line, bus_line,

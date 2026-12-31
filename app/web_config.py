@@ -20,6 +20,7 @@ import urllib.parse
 
 from common import ROOT
 from core.agent_vision import default_vision_provider
+from core.device_http import normalize_http_url
 from core.harness_edge import device_control_enabled
 
 # ---------------- Schema ----------------
@@ -219,6 +220,25 @@ SCHEMA = [
              "default": "30"},
             {"key": "CC_MQTT_USER", "label": "MQTT 用户名", "type": "text"},
             {"key": "CC_MQTT_PASSWORD", "label": "MQTT 密码", "type": "secret"},
+        ],
+    },
+    {
+        "id": "http_control",
+        "title": "设备控制 · 直连 HTTP",
+        "desc": "默认关闭；端侧设备已开启直连 HTTP 控制服务（POST /api/control，Bearer Token）时，填写设备地址与访问 Token 并打开开关。不需要 MQTT broker，设备与比特需在同一受信局域网；明文 HTTP，请勿暴露到公网。",
+        "collapsed": True,
+        "fields": [
+            {"key": "CC_HTTP_CONTROL", "label": "启用设备控制（直连 HTTP）", "type": "bool",
+             "default": "0",
+             "help": "默认关闭；关闭时不会走直连 HTTP。填好下面的设备地址与 Token 后再打开。"},
+            {"key": "CC_HTTP_URL", "label": "设备地址", "type": "text",
+             "placeholder": "http://192.0.2.10:8080",
+             "help": "设备直连 HTTP 控制服务的地址；只填 IP / 主机名时默认按 http:// 与端口 8080 补全。"},
+            {"key": "CC_HTTP_TOKEN", "label": "访问 Token", "type": "secret",
+             "help": "与设备上配置的 HTTP Token 一致（可见 ASCII，1~63 位）；留空表示保持已保存的 Token 不变。"},
+            {"key": "CC_HTTP_ACK_TIMEOUT", "label": "等待设备回执（秒）", "type": "number",
+             "default": "10",
+             "help": "建议 ≥ 6 秒（设备同步等待上限约 5 秒，再加余量）；留默认即可。"},
         ],
     },
     {
@@ -596,6 +616,9 @@ def normalize_values(raw, current_env, root=None, env_path=None):
             if key in ("CC_MQTT_PORT",) and n > 65535:
                 errors.append(f"{field.get('label', key)} 必须在 1~65535 之间")
                 continue
+            if key == "CC_HTTP_ACK_TIMEOUT" and not (1 <= n <= 300):
+                errors.append("等待设备回执超时必须在 1~300 秒之间")
+                continue
             if key == "CC_IMAGE_GEN_TIMEOUT" and not (5 <= n <= 600):
                 errors.append("单次生成超时必须为 5~600 秒")
                 continue
@@ -623,6 +646,12 @@ def normalize_values(raw, current_env, root=None, env_path=None):
         if key == "CC_IMAGE_GEN_BASE_URL" and s and not _valid_url(s):
             errors.append("图像模型 API 地址必须是 http:// 或 https:// 开头（留空沿用主力大模型地址）")
             continue
+        if key == "CC_HTTP_URL" and s:
+            try:
+                updates[key] = normalize_http_url(s)
+            except ValueError as e:
+                errors.append(f"直连 HTTP 设备地址不合法：{e}")
+                continue
         if key == "CC_IMAGE_GEN_SIZE" and s:
             if not re.fullmatch(r"auto|\d{2,4}x\d{2,4}", s, re.IGNORECASE):
                 errors.append("默认图片尺寸格式应为「宽x高」（如 1024x1024）或 auto；不确定请留空")
@@ -682,6 +711,18 @@ def normalize_values(raw, current_env, root=None, env_path=None):
         errors.append("聊天平台只能是 wecom（企业微信）或 feishu（飞书）")
     elif platform == "feishu" and not feishu_any:
         errors.append("已选择飞书平台，请填写飞书 App ID 和 App Secret")
+
+    # 直连 HTTP 设备控制：开关打开时地址与 Token 必须齐全（Token 可见 ASCII 1~63）
+    if _as_bool(merged.get("CC_HTTP_CONTROL"), False):
+        http_url = str(merged.get("CC_HTTP_URL") or "").strip()
+        http_token = str(merged.get("CC_HTTP_TOKEN") or "").strip()
+        if not http_url:
+            errors.append("已开启直连 HTTP 设备控制，请填写设备地址")
+        if not http_token:
+            errors.append("已开启直连 HTTP 设备控制，请填写访问 Token")
+        elif (len(http_token) > 63 or
+              any(not (0x21 <= ord(ch) <= 0x7E) for ch in http_token)):
+            errors.append("访问 Token 只能是可见 ASCII 字符（不含空格），长度 1~63")
 
     if "CC_IMAGE_KEEP" in updates:
         try:

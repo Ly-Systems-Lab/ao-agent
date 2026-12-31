@@ -1096,7 +1096,7 @@
     (data.sections || []).forEach(function (sec) {
       if (sec.collapsed && !advancedShown) {
         advancedShown = true;
-        form.appendChild(el("div", { class: "advanced-title", text: "高级设置（视觉 / 图像生成 / 搜索 / 企业微信 / 飞书 / Slack / MQTT / 运行参数）" }));
+        form.appendChild(el("div", { class: "advanced-title", text: "高级设置（视觉 / 图像生成 / 搜索 / 企业微信 / 飞书 / Slack / MQTT / 直连 HTTP / 运行参数）" }));
       }
       var details = el("details", { class: "config-section", "data-section": sec.id });
       if (!sec.collapsed) details.open = true;

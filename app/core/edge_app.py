@@ -28,6 +28,7 @@ from core.agent_image import image_manager_from_env
 from core.agent_clock import clock_service_from_env
 from core.ragbox_memory import ragbox_service_from_env
 from core.harness_edge import device_control_enabled
+from core.device_http import http_control_enabled
 from core.web_search import search_service_from_env
 
 
@@ -117,6 +118,21 @@ def build_edge_agent(get, get_int, get_bool=None, env=None, root=None,
         if _v is not None and str(_v).strip() != "":
             device_env[_k] = str(_v).strip()
     device_enabled = device_control_enabled(device_env)
+    # 直连 HTTP 设备控制：与 MQTT 并列的第二块开关（默认关闭）。
+    # 两个开关任一打开即向模型暴露 device_control；都打开时路由见
+    # EdgeRunner._device_transport()（HTTP 优先：p4 → http，其余 → mqtt）。
+    http_env = dict(env or {})
+    for _k in ("CC_HTTP_CONTROL", "CC_HTTP_URL", "CC_HTTP_TOKEN",
+               "CC_HTTP_ACK_TIMEOUT"):
+        try:
+            _v = get(_k, "")
+        except Exception:                          # noqa: BLE001
+            _v = ""
+        if _v is not None and str(_v).strip() != "":
+            http_env[_k] = str(_v).strip()
+    http_device_enabled = http_control_enabled(http_env)
+    mqtt_device_enabled = bool(device_enabled)
+    device_enabled = mqtt_device_enabled or http_device_enabled
     runner = EdgeAgentRunner(
         manager=model_manager,
         persona_manager=persona_manager,
@@ -127,6 +143,11 @@ def build_edge_agent(get, get_int, get_bool=None, env=None, root=None,
         image_service=image_service,
         clock_service=clock_service,
         device_enabled=device_enabled,
+        mqtt_device_enabled=mqtt_device_enabled,
+        http_device_enabled=http_device_enabled,
+        http_url=(get("CC_HTTP_URL", "") or "").strip(),
+        http_token=(get("CC_HTTP_TOKEN", "") or "").strip(),
+        http_ack_timeout=get_int("CC_HTTP_ACK_TIMEOUT", 10),
         mqtt_host=get("CC_MQTT_HOST", "127.0.0.1"),
         mqtt_port=get_int("CC_MQTT_PORT", 1883),
         timeout=get_int("CC_TIMEOUT_SEC", 600),
