@@ -45,6 +45,7 @@ class EdgeAgentRunner:
                  persona_manager=None, memory_manager=None, web_service=None,
                  ragbox_service=None, vision_service=None, image_service=None,
                  clock_service=None, device_enabled=True,
+                 voice_tone=False,
                  mqtt_user="", mqtt_password="", mqtt_ca="",
                  mqtt_cert="", mqtt_key="",
                  mqtt_device_enabled=None, http_device_enabled=False,
@@ -64,6 +65,9 @@ class EdgeAgentRunner:
         self.image_service = image_service
         # 时钟层：默认开启（ClockService）；None = 时钟能力关闭
         self.clock_service = clock_service
+        # 语气标签（语音气泡二级开关）：仅在 CC_VOICE=1 且 CC_VOICE_TONE=1 时为真；
+        # 只是给模型提示词加隐藏标签指令，不暴露任何工具。
+        self.voice_tone = bool(voice_tone)
         # 设备控制：生产装配（build_edge_agent）按配置显式传入；默认关闭。
         # 直接构造本类（测试 / 旧调用）默认沿用旧行为（True）。
         self.device_enabled = bool(device_enabled)
@@ -130,6 +134,7 @@ class EdgeAgentRunner:
             image_service=self.image_service,
             clock_service=self.clock_service,
             device_enabled=self.device_enabled,
+            voice_tone=self.voice_tone,
             mqtt_user=self.mqtt_user, mqtt_password=self.mqtt_password,
             mqtt_ca=self.mqtt_ca, mqtt_cert=self.mqtt_cert,
             mqtt_key=self.mqtt_key,
@@ -280,6 +285,7 @@ class EdgeAgentRunner:
             rag_fn=rag_fn, vision_fn=vision_fn, image_fn=image_fn,
             image_max_per_turn=getattr(self.image_service, "max_per_turn", 2),
             clock_fn=clock_fn, clock_context_fn=clock_context_fn,
+            voice_tone=self.voice_tone,
             mqtt_user=self.mqtt_user, mqtt_password=self.mqtt_password,
             mqtt_ca=self.mqtt_ca, mqtt_cert=self.mqtt_cert,
             mqtt_key=self.mqtt_key,

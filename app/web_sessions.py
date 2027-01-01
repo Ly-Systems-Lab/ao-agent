@@ -34,6 +34,26 @@ def new_session_id():
     return "web-" + uuid.uuid4().hex[:16]
 
 
+def new_message_id():
+    """界面消息的稳定标识（语音气泡懒合成按消息 id 定位）。"""
+    return "m-" + uuid.uuid4().hex[:12]
+
+
+def _ensure_message_ids(messages):
+    """给旧消息补稳定 id；返回 `(新列表, 是否有改动)`。"""
+    out = []
+    changed = False
+    for m in messages or []:
+        if not isinstance(m, dict):
+            continue
+        if not m.get("id"):
+            m = dict(m)
+            m["id"] = new_message_id()
+            changed = True
+        out.append(m)
+    return out, changed
+
+
 def _load_json(raw, default):
     try:
         val = json.loads(raw) if raw else default
@@ -158,22 +178,29 @@ class WebSessionStore:
     def get_session(self, session_id):
         if not session_id:
             return None
+        sid = str(session_id)
         with self._lock, self._conn() as conn:
             row = conn.execute(
                 "SELECT session_id, title, created_at, updated_at, history_json, "
                 "summary, messages_json FROM web_sessions WHERE session_id=?",
-                (str(session_id),)).fetchone()
-        if row is None:
-            return None
-        return {
-            "id": row["session_id"],
-            "title": row["title"] or "新会话",
-            "created_at": row["created_at"],
-            "updated_at": row["updated_at"],
-            "history": _load_json(row["history_json"], []),
-            "summary": row["summary"] or "",
-            "messages": _load_json(row["messages_json"], []),
-        }
+                (sid,)).fetchone()
+            if row is None:
+                return None
+            msgs, changed = _ensure_message_ids(
+                _load_json(row["messages_json"], []))
+            if changed:
+                conn.execute(
+                    "UPDATE web_sessions SET messages_json=? WHERE session_id=?",
+                    (json.dumps(msgs, ensure_ascii=False), sid))
+            return {
+                "id": row["session_id"],
+                "title": row["title"] or "新会话",
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+                "history": _load_json(row["history_json"], []),
+                "summary": row["summary"] or "",
+                "messages": msgs,
+            }
 
     def get_messages(self, session_id):
         rec = self.get_session(session_id)
@@ -212,6 +239,13 @@ class WebSessionStore:
         if not sid:
             return False
         entries = [e for e in (entries or []) if isinstance(e, dict)]
+        normalized = []
+        for e in entries:
+            e = dict(e)
+            if not e.get("id"):
+                e["id"] = new_message_id()
+            normalized.append(e)
+        entries = normalized
         now = time.time()
         with self._lock, self._conn() as conn:
             row = conn.execute(
@@ -242,6 +276,33 @@ class WebSessionStore:
                      json.dumps(entries, ensure_ascii=False)))
             self._prune_locked(conn, protect_sid=sid)
         return True
+
+    def update_message_voice(self, session_id, message_id, voice_meta):
+        """回写某条消息的语音附件元数据（懒合成结果缓存）；找不到返回 None。"""
+        sid = str(session_id or "").strip()
+        mid = str(message_id or "").strip()
+        if not sid or not mid:
+            return None
+        with self._lock, self._conn() as conn:
+            row = conn.execute(
+                "SELECT messages_json FROM web_sessions WHERE session_id=?",
+                (sid,)).fetchone()
+            if row is None:
+                return None
+            msgs, changed = _ensure_message_ids(
+                _load_json(row["messages_json"], []))
+            found = False
+            for m in msgs:
+                if isinstance(m, dict) and m.get("id") == mid:
+                    m["voice"] = dict(voice_meta or {})
+                    found = True
+                    break
+            if not found:
+                return None
+            conn.execute(
+                "UPDATE web_sessions SET messages_json=? WHERE session_id=?",
+                (json.dumps(msgs, ensure_ascii=False), sid))
+            return msgs
 
     def delete_session(self, session_id):
         sid = str(session_id or "").strip()

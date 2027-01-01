@@ -25,6 +25,7 @@ from core.agent_persona import PersonaManager
 from core.agent_runner import EdgeAgentRunner
 from core.agent_vision import vision_manager_from_env, web_uploads_dir
 from core.agent_image import image_manager_from_env
+from core.agent_voice import voice_service_from_env
 from core.agent_clock import clock_service_from_env
 from core.ragbox_memory import ragbox_service_from_env
 from core.harness_edge import device_control_enabled
@@ -45,6 +46,7 @@ class EdgeApp:
     image_service: object
     runner: EdgeAgentRunner
     clock_service: object = None
+    voice_service: object = None
 
 
 def build_edge_agent(get, get_int, get_bool=None, env=None, root=None,
@@ -61,7 +63,10 @@ def build_edge_agent(get, get_int, get_bool=None, env=None, root=None,
       视觉识图：默认构造（本地/云端视觉后端，`CC_VISION=0` 可关闭），
       不启用时不暴露 look_at_image；
       图像生成：默认关闭（`CC_IMAGE_GEN=0`），启用后构造云端图像后端并暴露
-      generate_image。
+      generate_image；
+      语音气泡：默认关闭（`CC_VOICE=0`）；启用后构造 TTS 服务（不暴露任何工具）；
+      语气标签为语音气泡内的二级开关（`CC_VOICE_TONE=0`），仅语音启用时才
+      向模型提示词附加隐藏语气标签指令。
     """
     root = root or ROOT
     env = ENV if env is None else env
@@ -94,6 +99,9 @@ def build_edge_agent(get, get_int, get_bool=None, env=None, root=None,
         fallback_cloud=model_manager.get("cloud"),
         extra_allowed_dirs=[web_uploads_dir(root)])
     image_service = image_manager_from_env(
+        get, get_int, get_bool, env=env, root=root,
+        fallback_cloud=model_manager.get("cloud"))
+    voice_service = voice_service_from_env(
         get, get_int, get_bool, env=env, root=root,
         fallback_cloud=model_manager.get("cloud"))
     clock_service = clock_service_from_env(
@@ -143,6 +151,7 @@ def build_edge_agent(get, get_int, get_bool=None, env=None, root=None,
         image_service=image_service,
         clock_service=clock_service,
         device_enabled=device_enabled,
+        voice_tone=bool(getattr(voice_service, "tone_enabled", False)),
         mqtt_device_enabled=mqtt_device_enabled,
         http_device_enabled=http_device_enabled,
         http_url=(get("CC_HTTP_URL", "") or "").strip(),
@@ -165,4 +174,5 @@ def build_edge_agent(get, get_int, get_bool=None, env=None, root=None,
                    ragbox_service=ragbox_service,
                    vision_service=vision_service,
                    image_service=image_service, runner=runner,
-                   clock_service=clock_service)
+                   clock_service=clock_service,
+                   voice_service=voice_service)

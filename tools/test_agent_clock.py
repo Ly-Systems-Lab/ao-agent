@@ -251,6 +251,29 @@ def main():
     check("打开界面失败如实返回",
           (not r.get("ok")) and r.get("status") == "unsupported"
           and r.get("deleted") is False and r.get("closed") is False)
+
+    print("\n== 3c. set_alarm：核对不到也不二次打开时钟界面 ==")
+    fb_u = FakeBridge({
+        "ok": True, "status": "set", "verified": False,
+        "verification": "intent_accepted_unverified",
+        "effective_mode": "alarm", "trigger_ms": 1798645200000,
+    })
+    svc_u = make_android_service(fb_u, fixed_snapshot(2026, 12, 30, 21, 0))
+    r = svc_u.run_tool("set_alarm", {"hour": 7, "minute": 30})
+    check("未独立核对仍按 set 回执（不跳转时钟界面）",
+          r.get("ok") and r.get("status") == "set"
+          and r.get("verified") is False
+          and r.get("verification") == "intent_accepted_unverified"
+          and len(fb_u.calls) == 1
+          and fb_u.calls[-1]["action"] == "set_alarm")
+    check("未独立核对的 set 也写入比特台账", len(svc_u._ledger_load()) == 1)
+    check("set_alarm 工具说明写明正常设置不跳转时钟界面",
+          "不会跳转到时钟界面" in ac.SET_ALARM_TOOL["function"]["description"])
+    _hr_u = build_hard_rules(False, False, False, False,
+                             clock_enabled=True, alarm_enabled=True)
+    check("硬规则写明正常设置不跳转、仅取消打开界面",
+          "正常设置闹钟不会跳转到时钟界面" in _hr_u
+          and "只有取消/关闭才打开时钟界面" in _hr_u)
     print("\n== 4. AndroidHostBridge 文件协议 ==")
     with tempfile.TemporaryDirectory() as d:
         bridge = AndroidHostBridge(base_dir=d, timeout=1.5)

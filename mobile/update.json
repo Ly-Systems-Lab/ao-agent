@@ -1,7 +1,7 @@
 {
-  "versionCode": 41,
-  "versionName": "0.2.29",
-  "downloadUrl": "https://github.com/Ly-Systems-Lab/ao-agent/releases/download/mobile-0.2.29/ao-agent-0.2.29.apk",
-  "mirrorUrl": "https://gitee.com/LY115LY/ao-agent/releases/download/mobile-0.2.29/ao-agent-0.2.29.apk",
-  "notes": "新增设备控制直连 HTTP（独立于 MQTT 的第二条路）：在配置页「设备控制 · 直连 HTTP」填写设备地址与访问 Token 并打开开关即可直连局域网设备；覆盖安装会保留本机数据。"
+  "versionCode": 49,
+  "versionName": "0.2.37",
+  "downloadUrl": "https://github.com/Ly-Systems-Lab/ao-agent/releases/download/mobile-0.2.37/ao-agent-0.2.37.apk",
+  "mirrorUrl": "https://gitee.com/LY115LY/ao-agent/releases/download/mobile-0.2.37/ao-agent-0.2.37.apk",
+  "notes": "新增 Web 语音气泡（默认关闭）：开启后点击回复上的朗读按钮即可让比特开口说话，支持单气泡 / 仅闲聊 / 依次连播，支持智谱 GLM-TTS 与豆包 Seed-TTS 3.0（配置页有模板，默认音色团子 3.0）；同时修复部分机型设置闹钟成功后误弹时钟界面的问题（正常设置不跳转，取消闹钟仍打开时钟界面手动处理）。覆盖安装会保留本机数据。"
 }

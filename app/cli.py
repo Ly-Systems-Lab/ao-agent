@@ -195,6 +195,20 @@ class CliSession:
                 image_line = f"图像生成：（读取失败：{type(ex).__name__}: {ex}）"
         else:
             image_line = "图像生成：未启用（CC_IMAGE_GEN=0）"
+        vsv = getattr(e, "voice_service", None)
+        if vsv is not None:
+            try:
+                vst = vsv.status()
+                voice_line = (
+                    f"语音气泡：已启用 · 模式 {vst.get('mode')}"
+                    f" · 模型 {vst.get('model') or '（未配置）'}"
+                    f" · 音色 {vst.get('voice') or '（未配置）'}"
+                    f" · 闲聊≤{vst.get('max_chars')}字"
+                    + (" · 语气标签开" if vst.get("tone") else " · 语气标签关"))
+            except Exception as ex:                # noqa: BLE001
+                voice_line = f"语音气泡：（读取失败：{type(ex).__name__}: {ex}）"
+        else:
+            voice_line = "语音气泡：未启用（CC_VOICE=0）"
         r = e.runner
         fn = getattr(r, "enabled_tool_names", None)
         if callable(fn):
@@ -240,7 +254,7 @@ class CliSession:
                         "并开启对应开关）")
         return "\n".join([
             model_line, usage_line, persona_line, memory_line, web_line,
-            rag_line, vision_line, image_line, bus_line,
+            rag_line, vision_line, image_line, voice_line, bus_line,
             "工具：" + " / ".join(tools),
             f"会话：{self.session_id}",
         ])

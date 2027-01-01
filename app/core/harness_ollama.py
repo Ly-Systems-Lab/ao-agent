@@ -50,6 +50,7 @@ class OllamaRunner(EdgeRunner):
                  web_fn=None, rag_fn=None, vision_fn=None,
                  image_fn=None, image_max_per_turn=2,
                  clock_fn=None, clock_context_fn=None,
+                 voice_tone=False,
                  hard_rules=None,
                  mqtt_user="", mqtt_password="",
                  mqtt_ca="", mqtt_cert="", mqtt_key="",
@@ -64,6 +65,7 @@ class OllamaRunner(EdgeRunner):
             vision_fn=vision_fn, image_fn=image_fn,
             image_max_per_turn=image_max_per_turn, hard_rules=hard_rules,
             clock_fn=clock_fn, clock_context_fn=clock_context_fn,
+            voice_tone=voice_tone,
             mqtt_user=mqtt_user, mqtt_password=mqtt_password,
             mqtt_ca=mqtt_ca, mqtt_cert=mqtt_cert, mqtt_key=mqtt_key,
             mqtt_device_enabled=mqtt_device_enabled,
@@ -86,6 +88,7 @@ class OllamaRunner(EdgeRunner):
             image_max_per_turn=self._image_max_per_turn,
             clock_fn=self._clock_fn,
             clock_context_fn=self._clock_context_fn,
+            voice_tone=self._voice_tone,
             hard_rules=(self.hard_rules if self._dynamic_rules else None),
             mqtt_user=self.mqtt_user, mqtt_password=self.mqtt_password,
             mqtt_ca=self.mqtt_ca, mqtt_cert=self.mqtt_cert,
@@ -149,6 +152,7 @@ class OllamaRunner(EdgeRunner):
                              "content": m.get("content") or ""})
         note = self._memory_user_note(memory)
         clock_note = self._clock_note()
+        tone_note = self._voice_tone_user_note()
         retry_note = (self._remember_retry_user_note(remember_retry)
                       + self._vision_retry_user_note(vision_retry)
                       + self._clock_retry_user_note(clock_retry))
@@ -160,6 +164,8 @@ class OllamaRunner(EdgeRunner):
                     msgs[i]["content"] = msgs[i]["content"] + clock_note
                 if retry_note:
                     msgs[i]["content"] = msgs[i]["content"] + retry_note
+                if tone_note:
+                    msgs[i]["content"] = msgs[i]["content"] + tone_note
                 if "/no_think" not in msgs[i]["content"]:
                     msgs[i]["content"] = msgs[i]["content"] + "\n/no_think"
                 break

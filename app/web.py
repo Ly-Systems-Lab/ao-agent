@@ -46,6 +46,11 @@ from core.agent_models import ModelProfile, list_models, probe_profile
 from core.agent_vision import (
     VISION_MAX_BYTES, build_image_prompt, detect_image_mime,
 )
+from core.agent_voice import (
+    DEFAULT_MAX_CHARS as VOICE_DEFAULT_MAX_CHARS,
+    DEFAULT_PLAY_MODE as VOICE_DEFAULT_MODE,
+    VoiceError, analyze_text, normalize_tone,
+)
 from core.edge_app import build_edge_agent
 from core.harness_edge import format_compact_result
 from web_bridge import (
@@ -56,7 +61,9 @@ from web_config import (
     read_effective, save_config as _save_config_file, _atomic_write_bytes,
     sync_model_store, sync_vision_store, sync_image_store, validate_and_prepare,
 )
-from web_sessions import MAX_SESSIONS, WebSessionStore, new_session_id
+from web_sessions import (
+    MAX_SESSIONS, WebSessionStore, new_message_id, new_session_id,
+)
 from update_check import check_for_update
 
 import common as _common
@@ -238,6 +245,9 @@ class WebRuntime:
         self._active_lock = threading.Lock()
         self._active_runner = None
         self._config_lock = threading.Lock()
+        # 语音懒合成的按消息互斥（避免连点同一气泡触发重复 TTS 计费）
+        self._voice_locks = {}
+        self._voice_locks_guard = threading.Lock()
         self._started_at = time.time()
 
         self._env = load_env_file(self.env_path)
@@ -332,12 +342,186 @@ class WebRuntime:
             self._log.warning("[web] 读取会话上下文失败：%s", e)
             return None, None
 
+    # ---------------- 语音气泡（懒合成） ----------------
+
+    def _voice_service(self):
+        return getattr(self._edge, "voice_service", None)
+
+    def _voice_max_chars(self):
+        vs = self._voice_service()
+        if vs is not None:
+            try:
+                return int(getattr(vs, "max_chars", VOICE_DEFAULT_MAX_CHARS))
+            except (TypeError, ValueError):
+                pass
+        raw = str((self._env.get("CC_VOICE_MAX_CHARS") or "")).strip()
+        try:
+            n = int(raw)
+            if 1 <= n <= 600:
+                return n
+        except (TypeError, ValueError):
+            pass
+        return VOICE_DEFAULT_MAX_CHARS
+
+    def _decorate_message(self, m, max_chars=None):
+        """给消息副本补上语音可读/闲聊标记（不落库）；旧消息无 id 时已由存储补。"""
+        if not isinstance(m, dict):
+            return m
+        out = dict(m)
+        limit = self._voice_max_chars() if max_chars is None else max_chars
+        readable = False
+        chitchat = False
+        if (out.get("role") == "assistant"
+                and out.get("kind") not in ("error", "command")
+                and not out.get("stopped")):
+            info = analyze_text(out.get("text") or "", limit)
+            readable = bool(info["readable"])
+            chitchat = bool(info["chitchat"])
+        out["voice_readable"] = readable
+        out["voice_chitchat"] = chitchat
+        return out
+
+    def voice_info(self):
+        """给前端的语音气泡配置（不含任何密钥）。"""
+        vs = self._voice_service()
+        limit = self._voice_max_chars()
+        if vs is None:
+            return {"enabled": False, "mode": VOICE_DEFAULT_MODE,
+                    "max_chars": limit, "tone": False}
+        try:
+            st = vs.status()
+        except Exception as e:                     # noqa: BLE001
+            return {"enabled": True, "mode": VOICE_DEFAULT_MODE,
+                    "max_chars": limit, "tone": False,
+                    "error": f"{type(e).__name__}: {e}"}
+        return {
+            "enabled": True,
+            "mode": st.get("mode") or VOICE_DEFAULT_MODE,
+            "max_chars": int(st.get("max_chars") or limit),
+            "tone": bool(st.get("tone")),
+            "model": st.get("model") or "",
+            "voice": st.get("voice") or "",
+            "format": st.get("format") or "",
+            "api_key_set": bool(st.get("api_key_set")),
+            "base_url_set": bool(st.get("base_url_set")),
+        }
+
+    def _voice_lock_for(self, key):
+        with self._voice_locks_guard:
+            lk = self._voice_locks.get(key)
+            if lk is None:
+                lk = threading.Lock()
+                self._voice_locks[key] = lk
+                if len(self._voice_locks) > 128:
+                    for k in list(self._voice_locks):
+                        if k != key and not self._voice_locks[k].locked():
+                            self._voice_locks.pop(k, None)
+                            if len(self._voice_locks) <= 64:
+                                break
+            return lk
+
     @staticmethod
-    def _detail_from_record(sid, rec):
+    def _find_message(rec, mid):
+        for m in (rec or {}).get("messages") or []:
+            if isinstance(m, dict) and m.get("id") == mid:
+                return m
+        return None
+
+    def _cached_voice_ok(self, cached):
+        if not isinstance(cached, dict):
+            return False
+        segs = cached.get("segments")
+        if not isinstance(segs, list) or not segs:
+            return False
+        for seg in segs:
+            if not isinstance(seg, dict) or not seg.get("id"):
+                return False
+            if not self._sessions.get_attachment(seg["id"]):
+                return False
+        return True
+
+    def synthesize_voice(self, session_id="", message_id=""):
+        """点击播放时按消息 id 懒合成语音：命中缓存复用，否则调 TTS 存附件并回写。"""
+        vs = self._voice_service()
+        if vs is None:
+            raise VoiceError("语音气泡未启用（CC_VOICE=0），请先在配置页启用。")
+        sid = str(session_id or "").strip()
+        if not sid:
+            with self._state_lock:
+                sid = self.session_id
+        mid = str(message_id or "").strip()
+        if not mid:
+            raise VoiceError("缺少消息标识")
+        rec = self._sessions.get_session(sid)
+        if rec is None:
+            raise VoiceError("会话不存在或已被删除")
+        msg = self._find_message(rec, mid)
+        if msg is None:
+            raise VoiceError("消息不存在或已被清理，请刷新页面后重试")
+        if msg.get("role") != "assistant":
+            raise VoiceError("只能朗读比特的回复")
+        if msg.get("kind") in ("error", "command") or msg.get("stopped"):
+            raise VoiceError("这条消息不能朗读")
+        text = str(msg.get("text") or "")
+        info = vs.classify(text)
+        if not info.get("readable"):
+            raise VoiceError("这条回复没有可朗读的文字内容（可能是纯代码或表格）")
+        tone = normalize_tone(msg.get("tone") or "")
+        sig = vs.cache_signature(info["clean"], tone)
+        cached = msg.get("voice")
+        if isinstance(cached, dict) and cached.get("sig") == sig \
+                and self._cached_voice_ok(cached):
+            return {"ok": True, "voice": cached, "cached": True}
+
+        lock = self._voice_lock_for((sid, mid))
+        with lock:
+            rec = self._sessions.get_session(sid)
+            msg = self._find_message(rec, mid)
+            if msg is None:
+                raise VoiceError("消息不存在或已被清理，请刷新页面后重试")
+            cached = msg.get("voice")
+            if isinstance(cached, dict) and cached.get("sig") == sig \
+                    and self._cached_voice_ok(cached):
+                return {"ok": True, "voice": cached, "cached": True}
+            result = vs.synthesize(text, tone)
+            segments = []
+            for seg in result.get("segments") or []:
+                meta = self._sessions.save_upload(
+                    sid, seg["data"], seg["mime"], seg["ext"],
+                    original_name="语音回复" + seg["ext"])
+                segments.append({
+                    "id": meta["id"], "mime": meta["mime"],
+                    "name": meta["name"], "size": meta["size"],
+                })
+            if not segments:
+                raise VoiceError("TTS 没有返回音频")
+            voice_meta = {
+                "segments": segments,
+                "sig": result.get("sig") or sig,
+                "chars": int(result.get("chars") or len(info["clean"])),
+                "duration": result.get("duration"),
+                "tone": result.get("tone") or "",
+                "provider": result.get("provider") or "openai",
+                "model": result.get("model") or "",
+                "voice": result.get("voice") or "",
+                "created_at": time.time(),
+            }
+            updated = self._sessions.update_message_voice(sid, mid, voice_meta)
+            if updated is None:
+                raise VoiceError("保存语音失败：消息不存在")
+            self._log.info(
+                "[web] 语音合成完成 mid=%s segments=%d duration=%s chars=%d",
+                mid, len(segments), voice_meta.get("duration"),
+                voice_meta.get("chars"))
+            return {"ok": True, "voice": voice_meta, "cached": False}
+
+    def _detail_from_record(self, sid, rec):
         if rec is None:
             return {"id": sid, "title": "新会话", "messages": [],
                     "count": 0, "created_at": None, "updated_at": None}
-        msgs = list(rec.get("messages") or [])
+        limit = self._voice_max_chars()
+        msgs = [self._decorate_message(m, limit)
+                for m in (rec.get("messages") or []) if isinstance(m, dict)]
         return {"id": rec["id"], "title": rec.get("title") or "新会话",
                 "messages": msgs, "count": len(msgs),
                 "created_at": rec.get("created_at"),
@@ -935,14 +1119,24 @@ class WebRuntime:
     def _persist_turn(self, sid, user_entry, assistant_text,
                       assistant_ok=True, assistant_stopped=False,
                       save_context=True, assistant_kind="",
-                      assistant_images=None):
-        """把一轮对话写入本地会话库（顺带更新模型上下文快照）。"""
+                      assistant_images=None, assistant_id=None,
+                      assistant_tone=""):
+        """把一轮对话写入本地会话库（顺带更新模型上下文快照）。
+
+        返回助手消息的稳定 id（已预先生成；失败返回空串）。语气标签作为隐藏
+        `tone` 字段随消息落库，供点击播放时传给 TTS；不在界面展示。
+        """
         if not sid:
-            return
+            return ""
+        assistant_mid = str(assistant_id or "").strip() or new_message_id()
         try:
             hist, summary = (self._snapshot_session(sid)
                              if save_context else (None, None))
-            assistant = {"role": "assistant", "text": str(assistant_text or "")}
+            assistant = {"role": "assistant", "text": str(assistant_text or ""),
+                         "id": assistant_mid}
+            tone = normalize_tone(assistant_tone)
+            if tone:
+                assistant["tone"] = tone
             if assistant_images:
                 assistant["images"] = list(assistant_images)
             if assistant_ok is False:
@@ -957,8 +1151,10 @@ class WebRuntime:
             self._sessions.add_messages(
                 sid, [user_entry, assistant], title_hint=title_hint or None,
                 history=hist, summary=summary)
+            return assistant_mid
         except Exception as e:                     # noqa: BLE001
             self._log.exception("[web] 保存会话失败：%s", e)
+            return ""
 
     def chat_events(self, text, image_id=""):
         """生成对话事件（start / progress / done）；供 HTTP 流式输出消费。
@@ -987,19 +1183,24 @@ class WebRuntime:
             after = self.session_id
             changed = after != before
             low = text.lower()
+            cmd_mid = ""
             if low not in ("/stop", "/quit", "/exit"):
                 ent = {"role": "user", "text": text}
                 if changed:
                     if self._sessions.has_session(before):
-                        self._persist_turn(before, ent, out, assistant_ok=ok,
-                                           save_context=False,
-                                           assistant_kind="command")
+                        cmd_mid = self._persist_turn(
+                            before, ent, out, assistant_ok=ok,
+                            save_context=False, assistant_kind="command")
                 else:
-                    self._persist_turn(before, ent, out, assistant_ok=ok,
-                                       assistant_kind="command")
+                    cmd_mid = self._persist_turn(
+                        before, ent, out, assistant_ok=ok,
+                        assistant_kind="command")
             yield {"type": "command", "text": out}
             done = {"type": "done", "ok": bool(ok), "text": out,
-                    "kind": "command"}
+                    "kind": "command", "voice_readable": False,
+                    "voice_chitchat": False}
+            if cmd_mid:
+                done["message_id"] = cmd_mid
             if changed:
                 done["session_id"] = after
                 done["session_switched"] = True
@@ -1030,26 +1231,50 @@ class WebRuntime:
             def work():
                 ev = {"type": "done", "ok": False, "text": "⚠️ 未知错误"}
                 res_images = []
+                raw_reply = ""
+                tone = ""
                 try:
                     res = runner.run(model_text, session_id, self.root,
                                      on_progress=on_progress)
                     ev = self._result_event(res)
-                    if isinstance(res, dict) and res.get("images"):
-                        res_images = self._adopt_generated_images(
-                            session_id, res.get("images"))
-                        if res_images:
-                            ev["images"] = res_images
+                    if isinstance(res, dict):
+                        raw_reply = str(res.get("text") or "")
+                        tone = normalize_tone(res.get("voice_tone") or "")
+                        if res.get("images"):
+                            res_images = self._adopt_generated_images(
+                                session_id, res.get("images"))
+                            if res_images:
+                                ev["images"] = res_images
                 except Exception as e:             # noqa: BLE001
                     self._log.exception("[web] 对话异常")
                     ev = {"type": "done", "ok": False,
                           "text": f"⚠️ 处理消息时出错：{type(e).__name__}: {e}"}
                 finally:
                     self._set_active(None)
+                assistant_mid = new_message_id()
+                ok_reply = (bool(ev.get("ok")) and not ev.get("stopped")
+                            and not ev.get("timed_out")
+                            and not ev.get("kind"))
+                # 语音标记按「原始回复」（不含上下文 footer）计算；仅正常完成的
+                # 最终回复才可朗读/计入闲聊。
+                dec = (self._decorate_message(
+                    {"role": "assistant", "text": raw_reply})
+                    if ok_reply else {"voice_readable": False,
+                                      "voice_chitchat": False})
+                ev["message_id"] = assistant_mid
+                ev["voice_readable"] = bool(ok_reply
+                                            and dec.get("voice_readable"))
+                ev["voice_chitchat"] = bool(ev["voice_readable"]
+                                            and dec.get("voice_chitchat"))
+                if not ok_reply:
+                    tone = ""
                 self._persist_turn(
                     session_id, user_entry, ev.get("text", ""),
                     assistant_ok=ev.get("ok"),
                     assistant_stopped=bool(ev.get("stopped")),
-                    assistant_images=res_images)
+                    assistant_images=res_images,
+                    assistant_id=assistant_mid,
+                    assistant_tone=tone)
                 q.put(ev)
 
             worker = threading.Thread(target=work, daemon=True,
@@ -1151,6 +1376,7 @@ class WebRuntime:
             "tools": tools,
             "vision": vision,
             "image": image_info,
+            "voice": self.voice_info(),
             "clock": clock_info,
             "web_search": ({"enabled": True,
                             "provider": ws.provider_name}
@@ -1277,6 +1503,12 @@ def _make_handler():
                 if path == "/api/status":
                     self._send_json(200, self.server.runtime.status())
                     return
+                if path == "/api/voice/config":
+                    info = self.server.runtime.voice_info()
+                    out = {"ok": True}
+                    out.update(info or {})
+                    self._send_json(200, out)
+                    return
                 if path == "/api/config":
                     self._send_json(200, self.server.runtime.config_view())
                     return
@@ -1373,6 +1605,26 @@ def _make_handler():
                 return
             if path == "/api/chat":
                 self._handle_chat(rt, data)
+                return
+            if path == "/api/chat":
+                self._handle_chat(rt, data)
+                return
+            if path == "/api/voice/synth":
+                sid = data.get("session_id") or ""
+                mid = data.get("message_id") or ""
+                if not isinstance(sid, str) or not isinstance(mid, str):
+                    self._send_json(400, {"ok": False,
+                                          "error": "参数不合法"})
+                    return
+                try:
+                    self._send_json(200, rt.synthesize_voice(sid, mid))
+                except VoiceError as e:
+                    self._send_json(400, {"ok": False, "error": str(e)})
+                except Exception as e:             # noqa: BLE001
+                    logging.getLogger("web").exception("[web] 语音合成失败")
+                    self._send_json(500, {
+                        "ok": False,
+                        "error": f"语音合成失败：{type(e).__name__}: {e}"})
                 return
             if path == "/api/config":
                 values = data.get("values")

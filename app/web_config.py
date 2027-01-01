@@ -112,7 +112,7 @@ SCHEMA = [
     },
     {
         "id": "image_gen",
-        "title": "图像生成（可选）",
+        "title": "图像生成",
         "desc": "默认关闭。启用后比特可按提示词调用独立图像模型画图，并显示在对话中；与主力大模型、视觉识图互不影响。",
         "collapsed": True,
         "fields": [
@@ -138,6 +138,43 @@ SCHEMA = [
              "default": "2", "help": "1~5，默认 2。"},
             {"key": "CC_IMAGE_GEN_KEEP", "label": "生成图片保留张数", "type": "number",
              "default": "100", "help": "默认 100 张。"},
+        ],
+    },
+    {
+        "id": "voice",
+        "title": "语音气泡",
+        "collapsed": True,
+        "fields": [
+            {"key": "CC_VOICE", "label": "启用语音气泡", "type": "bool",
+             "default": "0",
+             "help": "开启后每条正常助手回复显示朗读/播放按钮；点击才触发 TTS，不点击不产生语音合成费用。"},
+            {"key": "CC_VOICE_PLAY_MODE", "label": "播放模式", "type": "select",
+             "default": "single",
+             "options": [["single", "每次播放仅单气泡"],
+                         ["chat", "仅闲聊（从旧往新依次播报朗读）"],
+                         ["all", "从旧往新依次往下朗读"]],
+             "help": "single：点哪条播哪条，播完即停；chat：点哪条先播哪条，播完自动接后续「闲聊」（清洗后字数 ≤ 阈值、非代码/表格）；all：依次朗读后续所有可读回复（跳过代码块/表格内容）。"},
+            {"key": "CC_VOICE_MAX_CHARS", "label": "「闲聊」字数上限", "type": "number",
+             "default": "80",
+             "help": "仅「仅闲聊」模式使用：清洗后字符数 ≤ 该值才算闲聊；1~600，默认 80。"},
+            {"key": "CC_VOICE_TONE", "label": "语气标签（TTS 二级开关）", "type": "bool",
+             "default": "0",
+             "help": "仅在启用语音气泡时生效；开启后主 LLM 会在最终回复末尾输出隐藏语气标签供 TTS 参考，标签不显示在正文/历史。是否生效及效果以所用 TTS 模型实际支持为准。"},
+            {"key": "CC_VOICE_TTS_BASE_URL", "label": "TTS API 地址", "type": "text",
+             "placeholder": "可点上方模板自动填入",
+             "help": "可点上方模板自动填入；留空沿用主力大模型 API 地址。"},
+            {"key": "CC_VOICE_TTS_API_KEY", "label": "TTS API Key", "type": "secret",
+             "placeholder": "sk-...",
+             "help": "独立 Key；同厂商可与主力大模型共用（豆包 Seed-TTS 3.0 需 3.0 专用 Key）。"},
+            {"key": "CC_VOICE_TTS_MODEL", "label": "TTS 模型名称", "type": "text",
+             "default": "glm-tts",
+             "help": "可点上方模板自动填入。"},
+            {"key": "CC_VOICE_TTS_VOICE", "label": "音色名称", "type": "text",
+             "default": "chuichui",
+             "help": "可点上方模板自动填入；豆包 3.0 也支持其他 3.0 音色名或 voice_id。"},
+            {"key": "CC_VOICE_TTS_TIMEOUT", "label": "单次合成超时（秒）", "type": "number",
+             "default": "30",
+             "help": "默认 30 秒（5~300）。"},
         ],
     },
     {
@@ -628,6 +665,12 @@ def normalize_values(raw, current_env, root=None, env_path=None):
             if key == "CC_IMAGE_GEN_KEEP" and not (1 <= n <= 1000):
                 errors.append("生成图片保留张数必须为 1~1000")
                 continue
+            if key == "CC_VOICE_MAX_CHARS" and not (1 <= n <= 600):
+                errors.append("「闲聊」字数上限必须为 1~600")
+                continue
+            if key == "CC_VOICE_TTS_TIMEOUT" and not (5 <= n <= 300):
+                errors.append("语音合成超时必须为 5~300 秒")
+                continue
             updates[key] = str(n)
             continue
 
@@ -645,6 +688,9 @@ def normalize_values(raw, current_env, root=None, env_path=None):
             continue
         if key == "CC_IMAGE_GEN_BASE_URL" and s and not _valid_url(s):
             errors.append("图像模型 API 地址必须是 http:// 或 https:// 开头（留空沿用主力大模型地址）")
+            continue
+        if key == "CC_VOICE_TTS_BASE_URL" and s and not _valid_url(s):
+            errors.append("TTS API 地址必须是 http:// 或 https:// 开头（留空沿用主力大模型地址）")
             continue
         if key == "CC_HTTP_URL" and s:
             try:

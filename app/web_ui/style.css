@@ -245,6 +245,68 @@ code {
   max-height: 420px;
   cursor: zoom-in;
 }
+/* 语音气泡（可选功能）：播放按钮 + 波形 + 时长 */
+.msg .voice-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 7px;
+  padding: 6px 12px 6px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.2;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.msg .voice-bar:hover { border-color: var(--accent); background: var(--accent-soft); }
+.msg .voice-bar.loading { opacity: .78; }
+.msg .voice-bar .voice-icon {
+  width: 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--accent);
+}
+.msg .voice-bar .voice-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 12px;
+}
+.msg .voice-bar .voice-wave i {
+  display: block;
+  width: 2px;
+  height: 4px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: .55;
+}
+.msg .voice-bar .voice-wave i:nth-child(2) { height: 9px; }
+.msg .voice-bar .voice-wave i:nth-child(3) { height: 6px; }
+.msg .voice-bar .voice-time {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.msg.voice-playing .voice-bar {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: #1d4ed8;
+}
+.msg.voice-playing .voice-bar .voice-time { color: #1d4ed8; }
+.msg.voice-playing .voice-bar .voice-wave i {
+  opacity: .9;
+  animation: voice-wave 0.9s ease-in-out infinite;
+}
+.msg.voice-playing .voice-bar .voice-wave i:nth-child(2) { animation-delay: .15s; }
+.msg.voice-playing .voice-bar .voice-wave i:nth-child(3) { animation-delay: .3s; }
+@keyframes voice-wave {
+  0%, 100% { transform: scaleY(.6); }
+  50% { transform: scaleY(1.25); }
+}
 .msg.thinking .body::after {
   content: "思考中…";
   color: var(--muted);

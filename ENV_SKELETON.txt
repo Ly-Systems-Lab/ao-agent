@@ -98,6 +98,27 @@ CC_OLLAMA_NUM_PREDICT=512
 # CC_IMAGE_GEN_MAX_PER_TURN=2
 # CC_IMAGE_GEN_KEEP=100
 
+# 可选：语音气泡（默认关闭；开启后 Web 控制台每条正常助手回复显示朗读/播放按钮，
+# 点击才调用 TTS，不点击不产生 TTS 费用；与主模型/视觉/图像各自独立）
+# 参考示例：智谱 GLM-TTS（OpenAI 兼容 /audio/speech，可复用智谱 API 地址与 Key）
+# CC_VOICE=0
+# 播放模式：single（默认，每次仅单气泡）/ chat（仅闲聊，从旧往新依次）/ all（从旧往新依次往下，跳过代码块/表格内容）
+# CC_VOICE_PLAY_MODE=single
+# 「闲聊」字数阈值（仅 chat 模式；清洗后字符数 ≤ 该值且非代码/表格，1~600）
+# CC_VOICE_MAX_CHARS=80
+# 语气标签（TTS 二级可选开关，仅 CC_VOICE=1 时生效；默认关闭）
+# 开启后主 LLM 回复末尾输出隐藏 [tone:xxx] 语气标签供 TTS 参考；是否生效及效果以实际 TTS 模型为准
+# CC_VOICE_TONE=0
+# TTS API 地址（留空沿用主力大模型 API 地址）
+# CC_VOICE_TTS_BASE_URL=
+# TTS 独立 API Key（智谱同厂商可填主力大模型同一把 Key）
+# CC_VOICE_TTS_API_KEY=
+# TTS 模型 / 音色（参考示例：glm-tts / chuichui）
+# CC_VOICE_TTS_MODEL=glm-tts
+# CC_VOICE_TTS_VOICE=chuichui
+# 单次合成超时（秒，5~300）
+# CC_VOICE_TTS_TIMEOUT=30
+
 # 时钟感知（默认开启；每轮在最新用户消息尾部附加分钟级当前时间；安卓端自动可用
 # 闹钟/计时器工具，Windows 端只有时间感知；联网校准仅在模型按需请求时发起）
 # CC_CLOCK=1

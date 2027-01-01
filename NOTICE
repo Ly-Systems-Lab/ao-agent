@@ -6,9 +6,10 @@ Based on Agent-Ops-Nexus (formerly Agent-Ops-WeCom-Bridge) v2.2.0 by Ly-Systems-
 
 This repository adds the AO Agent (比特 BiTe) edge Agent on top of that snapshot:
   - app/core/harness_edge.py, harness_ollama.py, harness_openai.py (local Ollama + OpenAI-compatible edge Agent)
-  - app/core/context_budget.py, agent_models.py, agent_persona.py, agent_memory.py, web_search.py, agent_clock.py, agent_image.py, device_http.py, agent_runner.py, edge_app.py
+  - app/core/context_budget.py, agent_models.py, agent_persona.py, agent_memory.py, web_search.py, agent_clock.py, agent_image.py, agent_voice.py, device_http.py, agent_runner.py, edge_app.py
   - app/cli.py (lightweight terminal CLI)
   - device_control over MQTT or direct HTTP for arbitrary programmable devices (P4 / Manbo car / balance car as reference implementations; MQTT supports TLS mutual auth)
+  - optional voice bubbles for the Web console: on-demand OpenAI-compatible text-to-speech with single/chat/all playback modes and an optional hidden tone-tag hint for TTS
   - app/bridge.py, app/core/bridge_core.py, app/core/harness_opencode.py (edge wiring)
   - deploy/install-ollama-service.sh, ENV_SKELETON.txt
   - tools/test_*.py (offline test suites)

@@ -44,6 +44,8 @@ from common import log
 from core import context_footer
 from core.agent_persona import DEFAULT_PERSONA_PROMPT
 from core.agent_vision import extract_image_paths
+from core.agent_voice import (VOICE_TONE_INSTRUCTION, VOICE_TONE_USER_NOTE,
+                              split_tone_tag)
 from core.agent_clock import (
     clock_action_intent, clock_cancel_intent, clock_cancel_requested,
     clock_schedule_requested,
@@ -104,7 +106,8 @@ _HARD_RULES_ALARM = (
     "status/verified 如实回复：status=set 且 verified=true 才能说已确认设定；"
     "闹钟 status=set 但 verified=false 说“已交给系统时钟”（不要声称已独立核对）；"
     "计时器没有查询接口，status=set 可回复已设定并提示可在状态栏/时钟查看；"
-    "fallback_ui 时请用户在时钟界面确认保存，error/timeout 直接说明失败或结果未知。系统闹钟只支持"
+    "正常设置闹钟不会跳转到时钟界面（只有取消/关闭才打开时钟界面）；"
+    "error/timeout 直接说明失败或结果未知。系统闹钟只支持"
     "下一次响、每天、工作日、指定星期重复；一次性指定日期由工具判断能否改用"
     "系统计时器或明确拒绝，绝不能把每周重复说成一次性。"
     "用户明确要求取消、关闭或删除闹钟，或结合紧邻上下文明显是在说关闭刚设置/"
@@ -869,6 +872,7 @@ class EdgeRunner:
                  web_fn=None, rag_fn=None, vision_fn=None,
                  image_fn=None, image_max_per_turn=2,
                  clock_fn=None, clock_context_fn=None,
+                 voice_tone=False,
                  mqtt_user="", mqtt_password="",
                  mqtt_ca="", mqtt_cert="", mqtt_key="",
                  mqtt_device_enabled=None, http_device_enabled=False,
@@ -949,6 +953,10 @@ class EdgeRunner:
             self._image_max_per_turn = 2
         self._image_calls = 0
         self._generated_images = []
+        # 语气标签（语音气泡二级开关）：开启时在系统提示末尾附加隐藏语气标签指令，
+        # 并在最终回复里剥离标签、把合法语气键存到 `_voice_tone_value` 随结果返回。
+        self._voice_tone = bool(voice_tone)
+        self._voice_tone_value = ""
         # 当前轮用户原始消息：device_control 的模糊设备指代保护（只说“小车”先反问）
         self._current_user_text = ""
         # 当前轮之前的近几轮对话文本：判断“帮我关闭吧”这类结合上下文的关闭闹钟请求
@@ -1019,6 +1027,7 @@ class EdgeRunner:
         text = (prompt or "").strip()
         self._image_calls = 0
         self._generated_images = []
+        self._voice_tone_value = ""
         if not text:
             res = self._result(False, "（空消息）", sid, t0, 0, 0,
                                stopped=False, timed_out=False, is_error=False)
@@ -1107,6 +1116,11 @@ class EdgeRunner:
                 content = (msg.get("content") or "").strip()
 
                 if not tool_calls:
+                    # 语气标签（仅在语音气泡启用且开启 CC_VOICE_TONE 时由提示词要求）：
+                    # 在任何判断 / 维护历史 / 返回之前先剥离，标签不显示也不进上下文。
+                    if self._voice_tone:
+                        content, _tone_key = split_tone_tag(content)
+                        self._voice_tone_value = _tone_key
                     # 输出触顶且没有 `</think>`：多半把思考写进正文、还没吐到
                     # 工具调用/最终答案。收紧提示重试一次。
                     if (usage.get("done_reason") == "length"
@@ -1545,6 +1559,8 @@ class EdgeRunner:
                 rules = rules + ("\n" if rules else "") + _IMAGE_HARD_RULE
         p = compose_system_prompt(rules, self._persona_text(),
                                   memory=memory, summary=summary)
+        if self._voice_tone:
+            p += VOICE_TONE_INSTRUCTION
         if retry:
             p += (_RETRY_NOTE if (not self._dynamic_rules
                                   or self.device_tool_enabled)
@@ -1604,6 +1620,10 @@ class EdgeRunner:
             log.warning("[%s] 生成时钟上下文失败：%s", self.name, e)
             return ""
         return ("\n\n" + text) if text else ""
+
+    def _voice_tone_user_note(self):
+        """语气标签提醒：贴在最后一条 user 消息尾部（仅请求副本，不进历史）。"""
+        return VOICE_TONE_USER_NOTE if self._voice_tone else ""
 
     def _remember_retry_user_note(self, remember_retry):
         """强制重试时贴在最后一条 user 消息尾部的指令（仅请求副本）。"""
@@ -2283,6 +2303,7 @@ class EdgeRunner:
                 context_usage=None):
         return {
             "images": list(getattr(self, "_generated_images", []) or []),
+            "voice_tone": getattr(self, "_voice_tone_value", "") or "",
             "ok": ok,
             "text": text,
             "session_id": session_id,
