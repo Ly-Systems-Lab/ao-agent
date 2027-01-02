@@ -279,6 +279,13 @@ SCHEMA = [
         ],
     },
     {
+        "id": "local_permissions",
+        "title": "本地权限",
+        "desc": "比特在本机使用的系统权限（如手机日历）。权限由系统管理，在这里查看或开关即可，不写入 .env。",
+        "collapsed": True,
+        "fields": [],
+    },
+    {
         "id": "runtime",
         "title": "运行参数",
         "collapsed": True,
@@ -392,6 +399,9 @@ def _new_env_text(updates):
     ]
     written = set()
     for sec in SCHEMA:
+        if not sec["fields"]:
+            # 无 .env 字段的分区（如「本地权限」）只在前端展示，不写进 .env 模板
+            continue
         lines.append("# ---------- %s ----------" % sec["title"])
         if sec.get("desc"):
             lines.append("# %s" % sec["desc"])

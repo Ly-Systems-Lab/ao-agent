@@ -264,6 +264,16 @@ def test_config_io():
               [s["id"] for s in view["sections"] if not s["collapsed"]]
               == ["llm", "platform"])
         by_id = {s["id"]: s for s in view["sections"]}
+        _sec_ids = [s["id"] for s in view["sections"]]
+        check("「本地权限」折叠分区位于直连 HTTP 与运行参数之间",
+              "local_permissions" in by_id
+              and by_id["local_permissions"]["title"] == "本地权限"
+              and by_id["local_permissions"]["collapsed"] is True
+              and by_id["local_permissions"]["fields"] == []
+              and _sec_ids.index("http_control")
+              < _sec_ids.index("local_permissions")
+              < _sec_ids.index("runtime"),
+              str(_sec_ids))
         check("主力大模型分组名与教程提示",
               by_id["llm"]["title"] == "主力大模型"
               and "配置教程" in by_id["llm"]["desc"]
@@ -342,6 +352,7 @@ def test_config_io():
         check("新建模板含 PLATFORM=wecom 与分组",
               "PLATFORM=wecom" in txt and "主力大模型" in txt
               and "CC_CLOUD_MODEL=m" in txt)
+        check("本地权限分区不写入 .env 模板", "本地权限" not in txt)
         check("空值 / 特殊值编码可读回",
               web_config.load_env_file(dup).get("CC_CLOUD_MODEL") == "three")
     finally:
@@ -1063,8 +1074,16 @@ def test_http():
         check("GET / 返回页面并注入令牌",
               code == 200 and token in page and "__BIT_TOKEN__" not in page
               and "text/html" in hs.get("Content-Type", ""))
+        check("配置页不再有独立的日历权限卡片（并入「本地权限」折叠分区）",
+              'id="android-calendar-card"' not in page)
         code, raw, hs = _http(port, "GET", "/app.js")
         check("GET /app.js 200", code == 200 and b"sendMessage" in raw)
+        check("「本地权限」折叠分区内含手机日历权限开关（Android 可操作 / PC 仅展示）",
+              "本地权限".encode("utf-8") in raw
+              and b"local_permissions" in raw
+              and b"android-calendar-row" in raw
+              and b"initAndroidCalendar" in raw
+              and "仅安卓端可用".encode("utf-8") in raw)
         check("模型名称支持获取模型列表并点选回填",
               b"/api/config/models" in raw
               and b"setupModelPicker" in raw

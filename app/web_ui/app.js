@@ -1388,7 +1388,7 @@
     (data.sections || []).forEach(function (sec) {
       if (sec.collapsed && !advancedShown) {
         advancedShown = true;
-        form.appendChild(el("div", { class: "advanced-title", text: "高级设置（视觉 / 图像生成 / 语音气泡 / 搜索 / 企业微信 / 飞书 / Slack / MQTT / 直连 HTTP / 运行参数）" }));
+        form.appendChild(el("div", { class: "advanced-title", text: "高级设置（视觉 / 图像生成 / 语音气泡 / 搜索 / 企业微信 / 飞书 / Slack / MQTT / 直连 HTTP / 本地权限 / 运行参数）" }));
       }
       var details = el("details", { class: "config-section", "data-section": sec.id });
       if (!sec.collapsed) details.open = true;
@@ -1438,6 +1438,23 @@
         });
         body.appendChild(voicePresetRow);
       }
+      if (sec.id === "local_permissions") {
+        var permRow = el("div", { class: "perm-row", id: "android-calendar-row" });
+        var permHead = el("div", { class: "card-title-row" });
+        permHead.appendChild(el("h3", { text: "手机日历权限" }));
+        var permSwitch = el("label", { class: "switch-row", for: "android-calendar-toggle" });
+        permSwitch.appendChild(el("input", { type: "checkbox", id: "android-calendar-toggle" }));
+        permSwitch.appendChild(el("span", {
+          class: "muted", id: "android-calendar-toggle-text", text: "未开启"
+        }));
+        permHead.appendChild(permSwitch);
+        permRow.appendChild(permHead);
+        permRow.appendChild(el("p", {
+          class: "field-help", id: "android-calendar-status",
+          text: "用于让比特把日程直接写入系统日历。"
+        }));
+        body.appendChild(permRow);
+      }
       if (sec.id === "llm") {
         var presetRow = el("div", { class: "preset-row" });
         PRESETS.forEach(function (p) {
@@ -1482,6 +1499,7 @@
       details.appendChild(body);
       form.appendChild(details);
     });
+    initAndroidCalendar();
   }
 
   function collectConfigValues() {
@@ -1891,6 +1909,85 @@
       ev.preventDefault();
       openExternalUrl(href);
     });
+  }
+
+  var androidCalRefresh = null;
+  var androidCalGlobalsBound = false;
+
+  function bindAndroidCalendarGlobals() {
+    if (androidCalGlobalsBound) return;
+    androidCalGlobalsBound = true;
+    window.onBitCalendarPermission = function (status) {
+      if (androidCalRefresh) androidCalRefresh();
+      if (status === "granted") {
+        toast("已获得日历权限");
+      } else {
+        toast("未获得日历权限，将改用日历编辑页");
+      }
+    };
+    window.onBitCalendarStatus = function () {
+      if (androidCalRefresh) androidCalRefresh();
+    };
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden && androidCalRefresh) androidCalRefresh();
+    });
+    window.addEventListener("focus", function () {
+      if (androidCalRefresh) androidCalRefresh();
+    });
+  }
+
+  // 渲染「本地权限」分区里的手机日历权限开关（Android 端可操作；PC 端只展示说明）
+  function initAndroidCalendar() {
+    var row = $("#android-calendar-row");
+    if (!row) { androidCalRefresh = null; return; }
+    var statusEl = $("#android-calendar-status");
+    var cb = $("#android-calendar-toggle");
+    var toggleText = $("#android-calendar-toggle-text");
+    var bridge = window.BitAndroid;
+    if (!bridge || typeof bridge.calendarPermissionStatus !== "function") {
+      androidCalRefresh = null;
+      cb.checked = false;
+      cb.disabled = true;
+      toggleText.textContent = "仅安卓端可用";
+      statusEl.textContent = "仅在安卓 App 内可用：在比特 App 打开本页可授权手机日历权限。";
+      return;
+    }
+    function refresh() {
+      var current = "denied";
+      try { current = String(bridge.calendarPermissionStatus() || "denied"); } catch (e) { current = "denied"; }
+      if (current === "granted") {
+        cb.checked = true;
+        toggleText.textContent = "已开启";
+        statusEl.textContent = "已授权：比特可直接把日程写入系统日历（后台静默、可删除）。点开关可前往系统设置关闭。";
+      } else if (current === "partial") {
+        cb.checked = false;
+        toggleText.textContent = "未开启";
+        statusEl.textContent = "日历权限不完整：需要同时允许读取和写入日历，点开关重新授权。";
+      } else {
+        cb.checked = false;
+        toggleText.textContent = "未开启";
+        statusEl.textContent = "未授权：设置日程时比特会打开系统日历编辑页，由你手动保存。";
+      }
+    }
+    cb.addEventListener("change", function () {
+      if (cb.checked) {
+        // 试图开启：等系统授权结果回来后再刷新开关状态
+        cb.checked = false;
+        try { bridge.requestCalendarPermission(); } catch (e) {}
+      } else {
+        // 应用不能自行撤销已授予的运行时权限：保持开启状态，引导去系统设置关闭
+        cb.checked = true;
+        if (typeof bridge.openCalendarSettings === "function") {
+          toast("请在系统设置中关闭比特的日历权限");
+          try { bridge.openCalendarSettings(); } catch (e) {}
+        } else {
+          toast("请到系统设置 → 应用 → 比特 → 权限 中关闭日历权限");
+        }
+      }
+    });
+    androidCalRefresh = refresh;
+    bindAndroidCalendarGlobals();
+    refresh();
   }
 
   function init() {

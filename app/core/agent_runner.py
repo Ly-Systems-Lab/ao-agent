@@ -258,23 +258,27 @@ class EdgeAgentRunner:
             image_fn = self.image_service.run_tool
             extra_tools.extend(IMAGE_TOOLS)
         clock_alarm_enabled = False
+        clock_calendar_enabled = False
         if self.clock_service is not None:
             clock_fn = self.clock_service.run_tool
             clock_context_fn = self.clock_service.context_text
             extra_tools.extend(self.clock_service.tool_defs())
             clock_alarm_enabled = bool(
                 getattr(self.clock_service, "alarm_enabled", False))
+            clock_calendar_enabled = bool(
+                getattr(self.clock_service, "calendar_enabled", False))
         base_tools = list(TOOLS) if self.device_enabled else []
         tools = base_tools + extra_tools
-        # 没有启用的能力段（设备 / 搜索 / 外置记忆 / 闹钟）不写进系统提示词，
-        # 避免模型自称拥有未配置的工具或写死具体设备名。
+        # 没有启用的能力段（设备 / 搜索 / 外置记忆 / 闹钟 / 日历）不写进系统
+        # 提示词，避免模型自称拥有未配置的工具或写死具体设备名。
         hard_rules = build_hard_rules(
             device_enabled=self.device_enabled,
             remember_enabled=self.memory_manager is not None,
             web_enabled=self.web_service is not None,
             ragbox_enabled=self.ragbox_service is not None,
             clock_enabled=self.clock_service is not None,
-            alarm_enabled=clock_alarm_enabled)
+            alarm_enabled=clock_alarm_enabled,
+            calendar_enabled=clock_calendar_enabled)
         common = dict(
             mqtt_host=self.mqtt_host, mqtt_port=self.mqtt_port,
             num_ctx=profile.num_ctx, num_predict=profile.num_predict,

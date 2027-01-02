@@ -1,7 +1,7 @@
 {
-  "versionCode": 49,
-  "versionName": "0.2.37",
-  "downloadUrl": "https://github.com/Ly-Systems-Lab/ao-agent/releases/download/mobile-0.2.37/ao-agent-0.2.37.apk",
-  "mirrorUrl": "https://gitee.com/LY115LY/ao-agent/releases/download/mobile-0.2.37/ao-agent-0.2.37.apk",
-  "notes": "新增 Web 语音气泡（默认关闭）：开启后点击回复上的朗读按钮即可让比特开口说话，支持单气泡 / 仅闲聊 / 依次连播，支持智谱 GLM-TTS 与豆包 Seed-TTS 3.0（配置页有模板，默认音色团子 3.0）；同时修复部分机型设置闹钟成功后误弹时钟界面的问题（正常设置不跳转，取消闹钟仍打开时钟界面手动处理）。覆盖安装会保留本机数据。"
+  "versionCode": 52,
+  "versionName": "0.2.40",
+  "downloadUrl": "https://github.com/Ly-Systems-Lab/ao-agent/releases/download/mobile-0.2.40/ao-agent-0.2.40.apk",
+  "mirrorUrl": "https://gitee.com/LY115LY/ao-agent/releases/download/mobile-0.2.40/ao-agent-0.2.40.apk",
+  "notes": "新增安卓系统日历/日程能力（与闹钟互补）：支持按日期设置一次性日程、全天日程、提前提醒（默认开始时提醒，也支持提前 X 分钟 / 提前一天），可直接写入系统本地日历并在后台回读核对，也能查看与删除比特自己创建的日程；设置超过 24 小时的一次性提醒会先询问改用日历提醒或每周重复闹钟。日历提醒是系统通知，不等同于闹钟响铃。配置页新增「本地权限」折叠分区，内置手机日历权限开关（未授权时设置日程会打开系统日历编辑页由你手动保存）。覆盖安装会保留本机数据。"
 }

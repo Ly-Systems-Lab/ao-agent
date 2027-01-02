@@ -29,6 +29,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
 from core import agent_clock as ac  # noqa: E402
 from core.agent_clock import (  # noqa: E402
     AndroidHostBridge, ClockService, ClockSnapshot, HostClock,
+    calendar_cancel_intent, calendar_cancel_requested, calendar_list_intent,
+    calendar_schedule_requested, calendar_set_intent,
     clock_action_intent, clock_cancel_intent, clock_cancel_requested,
     clock_schedule_requested,
 )
@@ -57,6 +59,57 @@ class FakeBridge:
         out = dict(self.result)
         out.setdefault("effective_mode", "alarm" if action == "set_alarm" else "timer")
         return out
+
+
+class FakeCalendarBridge:
+    """模拟安卓日历 Provider：记录调用、维护已插入事件、支持失败覆盖。"""
+
+    def __init__(self):
+        self.calls = []
+        self.events = {}
+        self.next_id = 7001
+        self.override = None
+
+    def request(self, action, params):
+        self.calls.append({"action": action, "params": dict(params or {})})
+        if self.override is not None:
+            return dict(self.override)
+        if action == "set_calendar_event":
+            eid = self.next_id
+            self.next_id += 1
+            ev = {
+                "event_id": eid, "calendar_id": 1,
+                "title": params.get("title", ""),
+                "start_ms": params.get("start_ms", 0),
+                "end_ms": params.get("end_ms", 0),
+                "all_day": bool(params.get("all_day", False)),
+                "location": params.get("location", ""),
+                "description": params.get("description", ""),
+            }
+            self.events[eid] = ev
+            out = dict(ev)
+            out.update({
+                "ok": True, "status": "set", "verified": True,
+                "effective_mode": "calendar", "calendar_name": "Phone",
+                "reminders": params.get("reminders", []),
+            })
+            return out
+        if action == "list_calendar_events":
+            out_ev = []
+            for i in params.get("ids") or []:
+                ev = self.events.get(int(i))
+                if ev is not None:
+                    out_ev.append(dict(ev))
+            return {"ok": True, "status": "ok", "events": out_ev}
+        if action == "cancel_calendar_event":
+            eid = int(params.get("event_id") or 0)
+            existed = self.events.pop(eid, None) is not None
+            return {
+                "ok": True, "status": "deleted", "deleted": True,
+                "verified": True, "already_gone": not existed,
+                "event_id": eid,
+            }
+        return {"ok": False, "status": "unsupported", "error": action}
 
 
 def fixed_snapshot(year=2026, month=12, day=30, hour=21, minute=0,
@@ -173,6 +226,9 @@ def main():
                                     "date": "2026-12-31"})
     check("现在 6:00 要求明天 7:00：超过 24h 计时器上限 ⇒ 明确拒绝，不误设今天",
           (not r.get("ok")) and r.get("error_code") == "one_off_date_unsupported")
+    check("超 24h 拒绝文案引导询问改用日历提醒或每周重复",
+          "日历提醒" in r.get("error", "") and "每周重复" in r.get("error", "")
+          and "不要擅自" in r.get("error", ""))
     old_max = ac.MAX_TIMER_SECONDS
     ac.MAX_TIMER_SECONDS = 26 * 3600
     fb3 = FakeBridge()
@@ -274,6 +330,174 @@ def main():
     check("硬规则写明正常设置不跳转、仅取消打开界面",
           "正常设置闹钟不会跳转到时钟界面" in _hr_u
           and "只有取消/关闭才打开时钟界面" in _hr_u)
+    print("\n== 3d. 日历日程：参数校验 / 台账 / 列表 / 删除 ==")
+    cb = FakeCalendarBridge()
+    svc_cal = make_android_service(cb, fixed_snapshot(2026, 12, 30, 21, 0))
+    tz_sh = ac.ZoneInfo("Asia/Shanghai")
+    r = svc_cal.run_tool("set_calendar_event", {
+        "title": "项目会议", "date": "2027-01-02", "start_time": "15:00",
+        "end_time": "16:30", "reminders_before_minutes": [15],
+        "location": "会议室 A", "description": "带电脑"})
+    call = cb.calls[-1] if cb.calls else {}
+    exp_start = int(dt.datetime(2027, 1, 2, 15, 0, tzinfo=tz_sh).timestamp() * 1000)
+    exp_end = int(dt.datetime(2027, 1, 2, 16, 30, tzinfo=tz_sh).timestamp() * 1000)
+    check("定时日程：时区/起止/提醒/地点/备注/allow_ui 参数正确",
+          r.get("ok") and r.get("status") == "set"
+          and r.get("verified") is True
+          and r.get("effective_mode") == "calendar"
+          and call.get("action") == "set_calendar_event"
+          and call["params"].get("start_ms") == exp_start
+          and call["params"].get("end_ms") == exp_end
+          and call["params"].get("timezone") == "Asia/Shanghai"
+          and call["params"].get("reminders") == [15]
+          and call["params"].get("all_day") is False
+          and call["params"].get("location") == "会议室 A"
+          and call["params"].get("description") == "带电脑"
+          and call["params"].get("allow_ui") is True)
+    check("创建成功写入日程台账", len(svc_cal._event_ledger_load()) == 1)
+
+    r = svc_cal.run_tool("set_calendar_event", {
+        "title": "交作业", "date": "2027-01-05", "all_day": True})
+    call = cb.calls[-1]
+    exp_start = int(dt.datetime(2027, 1, 5, tzinfo=dt.timezone.utc).timestamp() * 1000)
+    exp_end = int(dt.datetime(2027, 1, 6, tzinfo=dt.timezone.utc).timestamp() * 1000)
+    check("全天日程：UTC 日界 + all_day + timezone=UTC + 默认提醒 [0]",
+          r.get("ok") and call["params"].get("all_day") is True
+          and call["params"].get("start_ms") == exp_start
+          and call["params"].get("end_ms") == exp_end
+          and call["params"].get("timezone") == "UTC"
+          and call["params"].get("reminders") == [0])
+
+    r = svc_cal.run_tool("set_calendar_event", {
+        "title": "默认时长", "date": "2027-01-03", "start_time": "09:00"})
+    call = cb.calls[-1]
+    check("未传 end_time 默认 60 分钟",
+          r.get("ok") and call["params"]["end_ms"] - call["params"]["start_ms"]
+          == 60 * 60 * 1000)
+    r = svc_cal.run_tool("set_calendar_event", {
+        "title": "跨夜", "date": "2027-01-03", "start_time": "23:00",
+        "end_time": "01:00"})
+    call = cb.calls[-1]
+    check("end_time 早于 start_time 按次日结束",
+          r.get("ok") and call["params"]["end_ms"] - call["params"]["start_ms"]
+          == 2 * 60 * 60 * 1000)
+    r = svc_cal.run_tool("set_calendar_event", {
+        "title": "无提醒", "date": "2027-01-04", "start_time": "10:00",
+        "reminders_before_minutes": []})
+    check("显式空提醒列表 = 不添加提醒",
+          r.get("ok") and cb.calls[-1]["params"].get("reminders") == [])
+    r = svc_cal.run_tool("set_calendar_event", {
+        "title": "去重", "date": "2027-01-04", "start_time": "11:00",
+        "reminders_before_minutes": [30, 30, 0]})
+    check("提醒去重保序",
+          r.get("ok") and cb.calls[-1]["params"].get("reminders") == [30, 0])
+
+    bad = svc_cal.run_tool("set_calendar_event", {
+        "title": "  ", "date": "2027-01-03", "start_time": "09:00"})
+    check("空标题报错", not bad.get("ok"))
+    bad = svc_cal.run_tool("set_calendar_event", {
+        "title": "x", "date": "2027-01-03"})
+    check("非全天缺 start_time 报错", not bad.get("ok"))
+    bad = svc_cal.run_tool("set_calendar_event", {
+        "title": "x", "date": "2026-12-30", "start_time": "20:00"})
+    check("过去时间报错", (not bad.get("ok"))
+          and bad.get("error_code") == "date_in_past")
+    bad = svc_cal.run_tool("set_calendar_event", {
+        "title": "x", "date": "2027-01-03", "start_time": "09:00",
+        "reminders_before_minutes": [0, 1, 2, 3, 4, 5]})
+    check("提醒超过 5 个报错", not bad.get("ok"))
+    bad = svc_cal.run_tool("set_calendar_event", {
+        "title": "x", "date": "2027/01/03", "start_time": "09:00"})
+    check("date 格式错误报错", not bad.get("ok"))
+    bad = svc_cal.run_tool("set_calendar_event", {
+        "title": "x", "date": "2027-01-03", "start_time": "25:00"})
+    check("时间格式错误报错", not bad.get("ok"))
+
+    cbp = FakeCalendarBridge()
+    cbp.override = {
+        "ok": False, "status": "needs_permission", "needs_permission": True,
+        "ui_opened": True, "message": "未授权日历，已打开系统日历编辑页，请手动确认保存",
+    }
+    svc_p = make_android_service(cbp, fixed_snapshot(2026, 12, 30, 21, 0))
+    r = svc_p.run_tool("set_calendar_event", {
+        "title": "开会", "date": "2027-01-02", "start_time": "15:00"})
+    check("未授权回执如实透传且不写台账",
+          (not r.get("ok")) and r.get("status") == "needs_permission"
+          and r.get("ui_opened") is True
+          and "手动" in r.get("message", "")
+          and len(svc_p._event_ledger_load()) == 0)
+
+    ledger_now = svc_cal._event_ledger_load()
+    r = svc_cal.run_tool("list_calendar_events", {})
+    call = cb.calls[-1]
+    check("查看日程：只传比特台账里的 event_id 并回读核对",
+          r.get("ok") and r.get("status") == "ok"
+          and len(r.get("events", [])) == len(ledger_now)
+          and all(e.get("exists") for e in r.get("events", []))
+          and call.get("action") == "list_calendar_events"
+          and set(call["params"].get("ids") or [])
+          == {int(e["event_id"]) for e in ledger_now})
+    r = svc_cal.run_tool("list_calendar_events", {
+        "from_date": "2027-01-04", "to_date": "2027-01-04"})
+    check("查看日程：按日期范围过滤",
+          r.get("ok") and len(r.get("events", [])) >= 1
+          and all(e.get("date") == "2027-01-04" for e in r.get("events", [])))
+    stale_id = ledger_now[0]["event_id"]
+    cb.events.pop(int(stale_id), None)
+    r = svc_cal.run_tool("list_calendar_events", {})
+    check("已不在系统日历的条目从台账清理并报告数量",
+          r.get("ok") and r.get("removed_stale") == 1
+          and len(svc_cal._event_ledger_load()) == len(ledger_now) - 1)
+
+    r = svc_cal.run_tool("set_calendar_event", {
+        "title": "牙医预约", "date": "2027-01-08", "start_time": "10:00"})
+    eid = r.get("event_id")
+    r = svc_cal.run_tool("cancel_calendar_event", {
+        "title": "牙医预约", "date": "2027-01-08"})
+    check("删除比特日程：按标题+日期唯一匹配 → 静默删除并回读确认",
+          r.get("ok") and r.get("status") == "deleted"
+          and r.get("deleted") is True and r.get("verified") is True
+          and r.get("cancelled_event", {}).get("event_id") == eid
+          and cb.calls[-1].get("action") == "cancel_calendar_event"
+          and cb.calls[-1]["params"] == {"event_id": eid}
+          and int(eid) not in cb.events
+          and all(str(e.get("event_id")) != str(eid)
+                  for e in svc_cal._event_ledger_load()))
+    r = svc_cal.run_tool("cancel_calendar_event", {"title": "牙医预约"})
+    check("删除不存在的日程返回 not_found", (not r.get("ok"))
+          and r.get("status") == "not_found")
+    svc_cal.run_tool("set_calendar_event", {
+        "title": "重复事项", "date": "2027-01-09", "start_time": "09:00"})
+    svc_cal.run_tool("set_calendar_event", {
+        "title": "重复事项", "date": "2027-01-09", "start_time": "14:00"})
+    r = svc_cal.run_tool("cancel_calendar_event", {
+        "title": "重复事项", "date": "2027-01-09"})
+    check("匹配多条返回 ambiguous + 候选项",
+          (not r.get("ok")) and r.get("status") == "ambiguous"
+          and len(r.get("candidates", [])) == 2)
+    r = svc_cal.run_tool("cancel_calendar_event", {
+        "title": "重复事项", "date": "2027-01-09", "start_time": "14:00"})
+    check("补充 start_time 后唯一匹配删除",
+          r.get("ok") and r.get("status") == "deleted")
+    r = svc_cal.run_tool("cancel_calendar_event", {})
+    check("没有定位条件报错", not r.get("ok"))
+    check("不能用 cancel 删除非比特日程（台账不存在即 not_found）",
+          svc_cal.run_tool("cancel_calendar_event",
+                           {"event_id": 999999}).get("status") == "not_found")
+    cbp.override = {
+        "ok": False, "status": "needs_permission", "needs_permission": True,
+        "ui_opened": False, "message": "未授权日历",
+    }
+    svc_p._event_ledger_save([{
+        "id": "event-x", "event_id": 123, "title": "x",
+        "date": "2027-01-02", "start_time": "15:00",
+        "start_ms": 1, "end_ms": 2, "all_day": False,
+    }])
+    r = svc_p.run_tool("list_calendar_events", {})
+    check("未授权查看日程：如实返回 needs_permission",
+          (not r.get("ok")) and r.get("status") == "needs_permission"
+          and len(svc_p._event_ledger_load()) == 1)
+
     print("\n== 4. AndroidHostBridge 文件协议 ==")
     with tempfile.TemporaryDirectory() as d:
         bridge = AndroidHostBridge(base_dir=d, timeout=1.5)
@@ -353,6 +577,29 @@ def main():
           and not clock_cancel_requested("怎么关闭闹钟",
                                          context_text="刚才设了闹钟"))
 
+    cal_pos = ["后天下午3点提醒我开会", "帮我设个明天的日程",
+               "明天下午3点提醒我交作业", "帮我安排下周一下午2点的会议",
+               "设一个全天日程"]
+    cal_neg = ["你会设日程吗", "我明天有什么安排", "30分钟后提醒我",
+               "明天早上7点叫我", "不要设日程", "怎么设置日历日程"]
+    for s in cal_pos:
+        check(f"日程正向：{s}", calendar_schedule_requested(s))
+    for s in cal_neg:
+        check(f"日程反向：{s}", not calendar_schedule_requested(s))
+    check("查看日程意图正/反",
+          calendar_list_intent("查看比特设的日程")
+          and calendar_list_intent("我明天有什么安排")
+          and not calendar_list_intent("你能查看日程吗")
+          and not calendar_list_intent("今天天气怎么样"))
+    check("删除日程意图正/反 + 上下文放宽",
+          calendar_cancel_requested("把明天的会议日程删了")
+          and not calendar_cancel_requested("你能删日程吗")
+          and calendar_cancel_requested(
+              "帮我删了吧",
+              context_text="日程工具 set_calendar_event {'title': '开会'}")
+          and not calendar_cancel_requested(
+              "帮我删了吧", context_text="今天天气不错"))
+
     print("\n== 6. EdgeAgentRunner 装配 / 提示词 / 注入位置 ==")
     win_svc = ClockService(host="windows")
     win_svc.host_clock.snapshot = lambda: fixed_snapshot()
@@ -366,14 +613,31 @@ def main():
           "set_alarm" in a.enabled_tool_names()
           and "set_timer" in a.enabled_tool_names()
           and "cancel_alarm" in a.enabled_tool_names())
+    check("Android 工具含日历三件套",
+          "set_calendar_event" in a.enabled_tool_names()
+          and "list_calendar_events" in a.enabled_tool_names()
+          and "cancel_calendar_event" in a.enabled_tool_names())
+    check("Windows 工具不含日历工具",
+          not any(x in w.enabled_tool_names() for x in (
+              "set_calendar_event", "list_calendar_events",
+              "cancel_calendar_event")))
     hr_win = build_hard_rules(False, False, False, False,
                               clock_enabled=True, alarm_enabled=False)
     hr_and = build_hard_rules(False, False, False, False,
                               clock_enabled=True, alarm_enabled=True)
+    hr_and_cal = build_hard_rules(
+        False, False, False, False, clock_enabled=True, alarm_enabled=True,
+        calendar_enabled=True)
     check("Windows 提示词不提闹钟", "set_alarm" not in hr_win
           and "get_current_time" in hr_win)
     check("Android 提示词含闹钟规则", "set_alarm" in hr_and
           and "cancel_alarm" in hr_and)
+    check("Android 日历硬规则只在启用时出现",
+          "set_calendar_event" in hr_and_cal
+          and "cancel_calendar_event" in hr_and_cal
+          and "日历提醒是系统通知" in hr_and_cal
+          and "set_calendar_event" not in hr_and
+          and "list_calendar_events" not in hr_and)
     check("硬规则静态（无当前时间）", "星期三" not in hr_and
           and hr_and == build_hard_rules(False, False, False, False,
                                          clock_enabled=True, alarm_enabled=True))
@@ -415,6 +679,13 @@ def main():
     check("_build_inner：Android 加 set_alarm / set_timer / cancel_alarm",
           "set_alarm" in inner_a_names and "set_timer" in inner_a_names
           and "cancel_alarm" in inner_a_names)
+    check("_build_inner：Android 加日历三件套 / Windows 不加",
+          all(x in inner_a_names for x in (
+              "set_calendar_event", "list_calendar_events",
+              "cancel_calendar_event"))
+          and not any(x in inner_names for x in (
+              "set_calendar_event", "list_calendar_events",
+              "cancel_calendar_event")))
     check("_build_inner：Windows 不加 cancel_alarm",
           "cancel_alarm" not in inner_names)
 
@@ -499,6 +770,109 @@ def main():
                          clock_fn=fake_clock, clock_context_fn=win_svc.context_text)
     fr7.run("帮我关闭吧", "sid-gate-7", "cwd")
     check("无闹钟上下文：只说「帮我关闭吧」仍被闸门拦下", not called)
+
+    # 日历工具闸门
+    cal_args = {"title": "开会", "date": "2027-01-02", "start_time": "15:00"}
+    called.clear()
+    fr_cn = FakeChatRunner(model="m", base_url="http://x",
+                           tools=[ac.SET_CALENDAR_EVENT_TOOL],
+                           hard_rules=hr_and_cal,
+                           call_name="set_calendar_event",
+                           call_args=cal_args,
+                           clock_fn=fake_clock,
+                           clock_context_fn=win_svc.context_text)
+    fr_cn.run("你会设日程吗", "sid-gate-cal-neg", "cwd")
+    check("日程能力询问：set_calendar_event 被闸门拦下", not called)
+    called.clear()
+    fr_cp = FakeChatRunner(model="m", base_url="http://x",
+                           tools=[ac.SET_CALENDAR_EVENT_TOOL],
+                           hard_rules=hr_and_cal,
+                           call_name="set_calendar_event",
+                           call_args=cal_args,
+                           clock_fn=fake_clock,
+                           clock_context_fn=win_svc.context_text)
+    fr_cp.run("后天下午3点提醒我开会", "sid-gate-cal-pos", "cwd")
+    check("明确日程请求：set_calendar_event 放行",
+          len(called) == 1 and called[0][0] == "set_calendar_event")
+    called.clear()
+    fr_ac = FakeChatRunner(model="m", base_url="http://x",
+                           tools=[ac.SET_ALARM_TOOL], hard_rules=hr_and_cal,
+                           call_name="set_alarm",
+                           call_args={"hour": 15, "minute": 0},
+                           clock_fn=fake_clock,
+                           clock_context_fn=win_svc.context_text)
+    fr_ac.run("后天下午3点提醒我开会", "sid-gate-cal-alarm", "cwd")
+    check("日程语义误调 set_alarm 被闸门拦下", not called)
+
+    called.clear()
+    fr_lp = FakeChatRunner(model="m", base_url="http://x",
+                           tools=[ac.LIST_CALENDAR_EVENTS_TOOL],
+                           hard_rules=hr_and_cal,
+                           call_name="list_calendar_events", call_args={},
+                           clock_fn=fake_clock,
+                           clock_context_fn=win_svc.context_text)
+    fr_lp.run("查看比特设的日程", "sid-gate-cal-list-pos", "cwd")
+    check("查看日程请求：list_calendar_events 放行",
+          len(called) == 1 and called[0][0] == "list_calendar_events")
+    called.clear()
+    fr_ln = FakeChatRunner(model="m", base_url="http://x",
+                           tools=[ac.LIST_CALENDAR_EVENTS_TOOL],
+                           hard_rules=hr_and_cal,
+                           call_name="list_calendar_events", call_args={},
+                           clock_fn=fake_clock,
+                           clock_context_fn=win_svc.context_text)
+    fr_ln.run("你能查看日程吗", "sid-gate-cal-list-neg", "cwd")
+    check("查看日程能力询问：list_calendar_events 被闸门拦下", not called)
+
+    called.clear()
+    fr_cc = FakeChatRunner(model="m", base_url="http://x",
+                           tools=[ac.CANCEL_CALENDAR_EVENT_TOOL],
+                           hard_rules=hr_and_cal,
+                           call_name="cancel_calendar_event",
+                           call_args={"title": "开会", "date": "2027-01-02"},
+                           clock_fn=fake_clock,
+                           clock_context_fn=win_svc.context_text)
+    fr_cc.run("把明天的会议日程删了", "sid-gate-cal-cancel-pos", "cwd")
+    check("删除日程请求：cancel_calendar_event 放行",
+          len(called) == 1 and called[0][0] == "cancel_calendar_event")
+    called.clear()
+    fr_ccn = FakeChatRunner(model="m", base_url="http://x",
+                            tools=[ac.CANCEL_CALENDAR_EVENT_TOOL],
+                            hard_rules=hr_and_cal,
+                            call_name="cancel_calendar_event",
+                            call_args={"title": "开会"},
+                            clock_fn=fake_clock,
+                            clock_context_fn=win_svc.context_text)
+    fr_ccn.run("你能删日程吗", "sid-gate-cal-cancel-neg", "cwd")
+    check("删除日程能力询问：cancel_calendar_event 被闸门拦下", not called)
+
+    # 口头答应日程请求 ⇒ 强制重试后调用工具
+    class CalendarRetryRunner(OllamaRunner):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self._n = 0
+
+        def _chat(self, messages):
+            self._n += 1
+            if self._n == 1:
+                return {"role": "assistant",
+                        "content": "好的，已帮你设好日程了"}, "", False, False, {}
+            if self._n == 2:
+                return {"role": "assistant", "content": "",
+                        "tool_calls": [{"function": {
+                            "name": "set_calendar_event",
+                            "arguments": dict(cal_args)}}]}, "", False, False, {}
+            return {"role": "assistant", "content": "已写入系统日历"}, "", False, False, {}
+
+    called.clear()
+    fr_retry = CalendarRetryRunner(
+        model="m", base_url="http://x",
+        tools=[ac.SET_CALENDAR_EVENT_TOOL], hard_rules=hr_and_cal,
+        clock_fn=fake_clock, clock_context_fn=win_svc.context_text)
+    fr_retry.run("后天下午3点提醒我开会", "sid-gate-cal-retry", "cwd")
+    check("模型口头答应不调用工具 ⇒ 强制重试后调用 set_calendar_event",
+          len(called) == 1 and called[0][0] == "set_calendar_event"
+          and fr_retry._n == 3)
 
     print("\n== 7. 配置装配 ==")
     check("CC_CLOCK 默认开", ac.clock_enabled_from_env(lambda k, d="": "", {}))

@@ -131,6 +131,14 @@ code {
   gap: 10px; margin-bottom: 6px;
 }
 .intro-head h2 { margin: 0; }
+.card-title-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px;
+}
+.card-title-row h3 { margin: 0; }
+.perm-row { margin-top: 13px; }
+.perm-row h3 { margin: 0; font-size: 14.5px; }
+.perm-row .field-help { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
 .tutorial-entry {
   flex: 0 0 auto;
   color: var(--accent);
